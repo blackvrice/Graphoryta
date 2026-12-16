@@ -59,11 +59,16 @@ void expectError(const gfx::Result<T>& r, gfx::ErrorCode expected, const std::st
 }
 
 void runCpuContracts(Totals& t) {
-    // 1. Public version macros check (0.5.0 freeze draft).
-    check(GFX_VERSION_MAJOR == 0 && GFX_VERSION_MINOR == 5 && GFX_VERSION_PATCH == 0,
-          "GFX_VERSION_* macros must match 0.5.0", t);
-    check(std::string_view(GFX_API_FREEZE_STAGE) == "0.5.0-freeze-draft",
-          "GFX_API_FREEZE_STAGE mismatch", t);
+    // 1. Public version macros check (Graphoryta 0.1.0 + legacy GFX_* alias parity).
+    check(GRAPHORYTA_VERSION_MAJOR == 0 && GRAPHORYTA_VERSION_MINOR == 1 && GRAPHORYTA_VERSION_PATCH == 0,
+          "GRAPHORYTA_VERSION_* macros must match 0.1.0", t);
+    check(GFX_VERSION_MAJOR == GRAPHORYTA_VERSION_MAJOR &&
+          GFX_VERSION_MINOR == GRAPHORYTA_VERSION_MINOR &&
+          GFX_VERSION_PATCH == GRAPHORYTA_VERSION_PATCH,
+          "Legacy GFX_VERSION_* macros must match GRAPHORYTA_VERSION_*", t);
+    check(std::string_view(GRAPHORYTA_API_FREEZE_STAGE) == "0.1.0-foundation" &&
+          std::string_view(GFX_API_FREEZE_STAGE) == GRAPHORYTA_API_FREEZE_STAGE,
+          "GRAPHORYTA_API_FREEZE_STAGE / GFX_API_FREEZE_STAGE mismatch", t);
 
     // 2. dynamicOffset layout validation contracts.
     gfx::BindingLayout validCbv{};

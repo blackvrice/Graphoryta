@@ -1,5 +1,5 @@
 // Private Objective-C++ implementation; CMake explicitly selects OBJCXX for this unit.
-#include <graphics/Graphics.hpp>
+#include <graphoryta/Graphics.hpp>
 #include "../../foundation/DeviceGeneration.hpp"
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -16,7 +16,7 @@
 #include <unordered_set>
 #include <array>
 
-namespace gfx {
+namespace graphoryta {
 namespace {
 auto fail(ErrorCode code, std::string text, std::int64_t native = 0) {
     return std::unexpected(Error{code, std::move(text), native});

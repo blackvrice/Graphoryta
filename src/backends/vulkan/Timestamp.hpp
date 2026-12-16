@@ -1,9 +1,9 @@
 #pragma once
-#include <graphics/Types.hpp>
+#include <graphoryta/Types.hpp>
 #include <cmath>
 #include <limits>
 
-namespace gfx::vulkan {
+namespace graphoryta::vulkan {
 inline bool timestampSupported(unsigned bits, double period) {
     return bits >= 36 && bits <= 64 && std::isfinite(period) && period > 0;
 }

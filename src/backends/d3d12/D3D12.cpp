@@ -1,4 +1,4 @@
-#include <graphics/Graphics.hpp>
+#include <graphoryta/Graphics.hpp>
 #include "../../foundation/DeviceGeneration.hpp"
 #include "../../shader/D3D12Shader.hpp"
 #include "FenceWait.hpp"
@@ -20,7 +20,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace gfx {
+namespace graphoryta {
 Result<std::unique_ptr<Device>> createD3D12Device(DeviceDesc);
 namespace {
 using Microsoft::WRL::ComPtr;

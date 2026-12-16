@@ -11,14 +11,14 @@ template<class Handle>void run(Handle good,Handle poison){
     for(auto error:{Result::HostOOM,Result::DeviceOOM,Result::Unknown}){
         unsigned calls{};Handle owner{};
         auto create=[&](unsigned argument,Handle*out){++calls;check(argument==73);*out=poison;return error;};
-        check(gfx::vulkan::acquireOutput(owner,create,73u)==error);check(calls==1);check(owner==Handle{});
-        owner=good;check(gfx::vulkan::acquireOutput(owner,create,73u)==error);check(owner==good);check(calls==2);
+        check(graphoryta::vulkan::acquireOutput(owner,create,73u)==error);check(calls==1);check(owner==Handle{});
+        owner=good;check(graphoryta::vulkan::acquireOutput(owner,create,73u)==error);check(owner==good);check(calls==2);
     }
     unsigned calls{};Handle owner{};
     auto create=[&](Handle*out){++calls;*out=good;return Result::Success;};
-    check(gfx::vulkan::acquireOutput(owner,create)==Result::Success);check(calls==1&&owner==good);
+    check(graphoryta::vulkan::acquireOutput(owner,create)==Result::Success);check(calls==1&&owner==good);
     owner={};auto noWrite=[&](Handle*){++calls;return Result::HostOOM;};
-    check(gfx::vulkan::acquireOutput(owner,noWrite)==Result::HostOOM);check(owner==Handle{}&&calls==2);
+    check(graphoryta::vulkan::acquireOutput(owner,noWrite)==Result::HostOOM);check(owner==Handle{}&&calls==2);
 }
 }
 int main()try{

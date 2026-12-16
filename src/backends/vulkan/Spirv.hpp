@@ -1,11 +1,11 @@
 #pragma once
-#include <graphics/Pipeline.hpp>
+#include <graphoryta/Pipeline.hpp>
 #include <algorithm>
 #include <cstring>
 #include <map>
 #include <set>
 
-namespace gfx::vulkan {
+namespace graphoryta::vulkan {
 struct ParsedSpirv {
     std::vector<std::uint32_t> words;
     SpirvShaderInterface reflection;

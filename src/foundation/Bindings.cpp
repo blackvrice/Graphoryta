@@ -1,8 +1,8 @@
-#include <graphics/Bindings.hpp>
+#include <graphoryta/Bindings.hpp>
 #include <array>
 #include <cmath>
 
-namespace gfx {
+namespace graphoryta {
 namespace {
 bool valid(ShaderVisibility v) {
     return v == ShaderVisibility::Vertex || v == ShaderVisibility::Fragment ||

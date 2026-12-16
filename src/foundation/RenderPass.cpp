@@ -1,10 +1,10 @@
-#include <graphics/Pipeline.hpp>
-#include <graphics/RenderPass.hpp>
+#include <graphoryta/Pipeline.hpp>
+#include <graphoryta/RenderPass.hpp>
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
 
-namespace gfx {
+namespace graphoryta {
 namespace {
 auto bad(const char* message){return std::unexpected(Error{ErrorCode::InvalidArgument,message});}
 auto unsupported(const char* message){return std::unexpected(Error{ErrorCode::Unsupported,message});}

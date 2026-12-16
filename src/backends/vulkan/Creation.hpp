@@ -1,6 +1,6 @@
 #pragma once
 
-namespace gfx::vulkan {
+namespace graphoryta::vulkan {
 // Single-output creation only. Vulkan errors leave most outputs undefined.
 // Batch pipeline creation has defined partial-success outputs and must keep its
 // own cleanup. The caller must pass an empty destination for a new object.

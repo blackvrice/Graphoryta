@@ -1,5 +1,5 @@
 // Private, optional native-window queries. No hard libxcb link in Core.
-#ifdef GFX_HAS_VULKAN_XCB
+#ifdef GRAPHORYTA_HAS_VULKAN_XCB
 struct XcbApi {
     void* module{dlopen("libxcb.so.1", RTLD_NOW | RTLD_LOCAL)};
 #define XCB_FUNCTIONS(X) X(connection_has_error) X(get_geometry) X(get_geometry_reply) X(get_window_attributes) X(get_window_attributes_reply)

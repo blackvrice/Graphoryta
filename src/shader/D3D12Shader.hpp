@@ -1,10 +1,10 @@
 #pragma once
 
-#include <graphics/Shader.hpp>
+#include <graphoryta/Shader.hpp>
 #include <d3d12shader.h>
 #include <wrl/client.h>
 
-namespace gfx {
+namespace graphoryta {
 struct D3D12ShaderReflection {
     Microsoft::WRL::ComPtr<ID3D12ShaderReflection> native;
     D3D12_SHADER_DESC description{};

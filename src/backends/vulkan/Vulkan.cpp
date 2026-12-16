@@ -1,4 +1,4 @@
-#include <graphics/Graphics.hpp>
+#include <graphoryta/Graphics.hpp>
 #include "../../foundation/DeviceGeneration.hpp"
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
@@ -24,14 +24,14 @@
 #include <vulkan/vulkan_win32.h>
 #else
 #include <dlfcn.h>
-#ifdef GFX_HAS_VULKAN_XCB
+#ifdef GRAPHORYTA_HAS_VULKAN_XCB
 #include <xcb/xcb.h>
 #include <vulkan/vulkan_xcb.h>
 #include <cstdlib>
 #endif
 #endif
 
-namespace gfx {
+namespace graphoryta {
 namespace {
 auto fail(ErrorCode code, const char* message, VkResult native = VK_SUCCESS) {
     return std::unexpected(Error{code, message, native});
@@ -96,7 +96,7 @@ struct Instance {
     PFN_vkGetPhysicalDeviceSurfacePresentModesKHR GetPhysicalDeviceSurfacePresentModesKHR{};
 #ifdef _WIN32
     PFN_vkCreateWin32SurfaceKHR CreateWin32SurfaceKHR{};
-#elif defined(GFX_HAS_VULKAN_XCB)
+#elif defined(GRAPHORYTA_HAS_VULKAN_XCB)
     PFN_vkCreateXcbSurfaceKHR CreateXcbSurfaceKHR{};
     PFN_vkGetPhysicalDeviceXcbPresentationSupportKHR GetPhysicalDeviceXcbPresentationSupportKHR{};
 #endif
@@ -137,7 +137,7 @@ Result<std::shared_ptr<Instance>> createInstance(bool validation, bool gpuAssist
             has(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) && has(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
         if (instance->presentation) enabledExtensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME,
             VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME};
-#elif defined(GFX_HAS_VULKAN_XCB)
+#elif defined(GRAPHORYTA_HAS_VULKAN_XCB)
         instance->presentation = has(VK_KHR_SURFACE_EXTENSION_NAME) && has(VK_KHR_XCB_SURFACE_EXTENSION_NAME) &&
             has(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) && has(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
         if (instance->presentation) enabledExtensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XCB_SURFACE_EXTENSION_NAME,
@@ -196,7 +196,7 @@ Result<std::shared_ptr<Instance>> createInstance(bool validation, bool gpuAssist
     INSTANCE_FUNCTIONS(LOAD)
 #undef LOAD
     if (instance->presentation) {
-#ifdef GFX_HAS_VULKAN_XCB
+#ifdef GRAPHORYTA_HAS_VULKAN_XCB
 #define LOAD_WSI(name) instance->name = reinterpret_cast<PFN_vk##name>(get(instance->handle, "vk" #name)); if (!instance->name) instance->presentation = false;
 #else
 #define LOAD_WSI(name) instance->name = reinterpret_cast<PFN_vk##name>(get(instance->handle, "vk" #name)); if (!instance->name) return fail(ErrorCode::Unsupported, "Vulkan surface entry point missing: vk" #name);
@@ -205,7 +205,7 @@ Result<std::shared_ptr<Instance>> createInstance(bool validation, bool gpuAssist
         LOAD_WSI(GetPhysicalDeviceSurfaceFormatsKHR) LOAD_WSI(GetPhysicalDeviceSurfacePresentModesKHR) LOAD_WSI(GetPhysicalDeviceSurfaceCapabilities2KHR)
 #ifdef _WIN32
         LOAD_WSI(CreateWin32SurfaceKHR)
-#elif defined(GFX_HAS_VULKAN_XCB)
+#elif defined(GRAPHORYTA_HAS_VULKAN_XCB)
         LOAD_WSI(CreateXcbSurfaceKHR) LOAD_WSI(GetPhysicalDeviceXcbPresentationSupportKHR)
 #endif
 #undef LOAD_WSI
@@ -387,13 +387,13 @@ struct NativeSurface {
     VkSurfaceKHR handle{};
     void* window{};
     bool lost{}, expired{};
-#ifdef GFX_HAS_VULKAN_XCB
+#ifdef GRAPHORYTA_HAS_VULKAN_XCB
     void* connection{}; std::uint32_t windowId{};
 #endif
     ~NativeSurface() { if (handle) native->instance->DestroySurfaceKHR(native->instance->handle, handle, nullptr); }
 };
 bool surfaceWindowReady(NativeSurface& surface) {
-#ifdef GFX_HAS_VULKAN_XCB
+#ifdef GRAPHORYTA_HAS_VULKAN_XCB
     if (!surface.expired && !xcbWindowAlive(surface.connection, surface.windowId)) surface.expired = true;
     return !surface.expired;
 #elif defined(_WIN32)
@@ -5040,7 +5040,7 @@ Result<std::unique_ptr<Device>> createVulkanDevice(DeviceDesc desc) {
     device->capabilities.multipleRenderTargets = selected->maxColorAttachments >= 2;
     device->capabilities.vertexInput = device->capabilities.indexedDrawing = true;
     device->capabilities.timestampQueries = vulkan::timestampSupported(owner->timestampBits, owner->limits.timestampPeriod);
-#if defined(_WIN32) || defined(GFX_HAS_VULKAN_XCB)
+#if defined(_WIN32) || defined(GRAPHORYTA_HAS_VULKAN_XCB)
     device->capabilities.swapChain = native->presentation;
 #endif
     device->capabilities.resourceBinding = device->capabilities.bindingLayouts = true;
@@ -5075,4 +5075,4 @@ Result<std::unique_ptr<Device>> createVulkanDevice(DeviceDesc desc) {
     device->capabilities.maxConstantBufferSize = std::min<std::uint32_t>(65536u, owner->limits.maxUniformBufferRange);
     return std::unique_ptr<Device>(std::move(device));
 }
-} // namespace gfx
+} // namespace graphoryta

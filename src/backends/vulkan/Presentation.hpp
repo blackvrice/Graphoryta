@@ -13,7 +13,7 @@ Result<std::shared_ptr<NativeSurface>> makeSurface(const std::shared_ptr<State>&
     auto value = std::make_shared<NativeSurface>(); value->native = owner->native; value->window = surface.window;
     VkWin32SurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR}; info.hinstance = GetModuleHandleW(nullptr); info.hwnd = static_cast<HWND>(surface.window);
     if (auto ok = owner->accept(vulkan::acquireOutput(value->handle, in.CreateWin32SurfaceKHR, in.handle, &info, nullptr), "Create Win32 surface"); !ok) return std::unexpected(ok.error());
-#elif defined(GFX_HAS_VULKAN_XCB)
+#elif defined(GRAPHORYTA_HAS_VULKAN_XCB)
     if (surface.kind == SurfaceKind::Win32) return fail(ErrorCode::Unsupported, "Win32 surfaces require Windows");
     if (surface.kind != SurfaceKind::Xcb || surface.window || !surface.connection || !surface.windowId)
         return fail(ErrorCode::InvalidArgument, "XCB surface requires connection and 32-bit window ID only");
@@ -30,10 +30,10 @@ Result<std::shared_ptr<NativeSurface>> makeSurface(const std::shared_ptr<State>&
     (void)owner; (void)surface; (void)in;
     return fail(ErrorCode::Unsupported, "Native surface support requires Win32 or GFX_VULKAN_XCB");
 #endif
-#if defined(_WIN32) || defined(GFX_HAS_VULKAN_XCB)
+#if defined(_WIN32) || defined(GRAPHORYTA_HAS_VULKAN_XCB)
     VkBool32 supported{};
     if (auto ok = owner->accept(in.GetPhysicalDeviceSurfaceSupportKHR(owner->physical, owner->family, value->handle, &supported), "Query surface queue support"); !ok) return std::unexpected(ok.error());
-#ifdef GFX_HAS_VULKAN_XCB
+#ifdef GRAPHORYTA_HAS_VULKAN_XCB
     if (!visualSupported) return fail(ErrorCode::Unsupported, "Selected graphics queue cannot present to the XCB visual");
 #endif
     if (!supported) return fail(ErrorCode::Unsupported, "Selected graphics queue cannot present to this surface");
@@ -98,7 +98,7 @@ Result<SurfaceMetrics> queryNativeSurfaceMetrics(const NativeSurface& s) {
     out.minimized = (IsIconic(hwnd) != FALSE) || w == 0u || h == 0u;
     out.occluded = false;
     return out;
-#elif defined(GFX_HAS_VULKAN_XCB)
+#elif defined(GRAPHORYTA_HAS_VULKAN_XCB)
     auto window = xcbWindow(s.connection, s.windowId);
     if (!window) return std::unexpected(window.error());
     SurfaceMetrics out{};
@@ -171,7 +171,7 @@ struct VulkanSwapchain final : SwapChain {
             return fail(ErrorCode::InvalidArgument, "Swapchain requires nonzero extent and 2..4 requested buffers");
 #ifdef _WIN32
         if (!IsWindow(static_cast<HWND>(surface->window))) return fail(ErrorCode::InvalidState, "Swapchain window expired");
-#elif defined(GFX_HAS_VULKAN_XCB)
+#elif defined(GRAPHORYTA_HAS_VULKAN_XCB)
         auto window = xcbWindow(surface->connection, surface->windowId);
         if (!window) return fail(ErrorCode::InvalidState, "Swapchain XCB window unavailable");
         if (window->width != width || window->height != height) return fail(ErrorCode::InvalidArgument, "Swapchain extent must match XCB window geometry");
@@ -535,7 +535,7 @@ struct VulkanSwapchain final : SwapChain {
     }
 };
 Result<SurfacePresentCapabilities> queryVulkanSurfacePresentCapabilities(const std::shared_ptr<State>& owner, Surface surface) {
-#if defined(_WIN32) || defined(GFX_HAS_VULKAN_XCB)
+#if defined(_WIN32) || defined(GRAPHORYTA_HAS_VULKAN_XCB)
     if (!owner->native->presentation) return fail(ErrorCode::Unsupported, "Vulkan presentation requires surface support and swapchainMaintenance1");
     auto prepared = makeSurface(owner, surface); if (!prepared) return std::unexpected(prepared.error());
     auto& in = *owner->native->instance;
@@ -569,7 +569,7 @@ Result<SurfacePresentCapabilities> queryVulkanSurfacePresentCapabilities(const s
 #endif
 }
 Result<SurfaceColorCapabilities> queryVulkanSurfaceColorCapabilities(const std::shared_ptr<State>& owner, Surface surface) {
-#if defined(_WIN32) || defined(GFX_HAS_VULKAN_XCB)
+#if defined(_WIN32) || defined(GRAPHORYTA_HAS_VULKAN_XCB)
     if (!owner->native->presentation) return fail(ErrorCode::Unsupported, "Vulkan presentation requires surface support and swapchainMaintenance1");
     auto prepared = makeSurface(owner, surface); if (!prepared) return std::unexpected(prepared.error());
     auto& in = *owner->native->instance;
@@ -625,7 +625,7 @@ Result<SurfaceColorCapabilities> queryVulkanSurfaceColorCapabilities(const std::
 #endif
 }
 Result<SurfaceMetrics> queryVulkanSurfaceMetrics(const std::shared_ptr<State>& owner, Surface surface) {
-#if defined(_WIN32) || defined(GFX_HAS_VULKAN_XCB)
+#if defined(_WIN32) || defined(GRAPHORYTA_HAS_VULKAN_XCB)
     if (!owner->native->presentation) return fail(ErrorCode::Unsupported, "Vulkan presentation requires surface support and swapchainMaintenance1");
     auto prepared = makeSurface(owner, surface); if (!prepared) return std::unexpected(prepared.error());
     return queryNativeSurfaceMetrics(**prepared);
@@ -635,7 +635,7 @@ Result<SurfaceMetrics> queryVulkanSurfaceMetrics(const std::shared_ptr<State>& o
 #endif
 }
 Result<std::unique_ptr<SwapChain>> makeSwapchain(const std::shared_ptr<State>& owner, Surface surface, SwapChainDesc desc) {
-#if defined(_WIN32) || defined(GFX_HAS_VULKAN_XCB)
+#if defined(_WIN32) || defined(GRAPHORYTA_HAS_VULKAN_XCB)
     if (!owner->native->presentation) return fail(ErrorCode::Unsupported, "Vulkan presentation requires surface support and swapchainMaintenance1 completion fences");
     auto latency = detail::resolveFrameLatency(desc);
     if (!latency) return std::unexpected(latency.error());

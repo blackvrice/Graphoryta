@@ -1,9 +1,9 @@
-#include <graphics/Pipeline.hpp>
+#include <graphoryta/Pipeline.hpp>
 #include <algorithm>
 #include <array>
 #include <set>
 
-namespace gfx {
+namespace graphoryta {
 Result<void> validateVertexLayout(const VertexLayout& layout) {
     auto bad=[] { return std::unexpected(Error{ErrorCode::InvalidArgument,"Invalid vertex layout: slots/attributes, semantics, format, stride or alignment"}); };
     if(layout.buffers.size()>32 || layout.attributes.size()>32) return bad();

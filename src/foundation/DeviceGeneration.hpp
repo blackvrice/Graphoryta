@@ -1,6 +1,6 @@
 #pragma once
-#include <graphics/Surface.hpp>
-#include <graphics/Types.hpp>
+#include <graphoryta/Surface.hpp>
+#include <graphoryta/Types.hpp>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -10,7 +10,7 @@
 #include <span>
 #include <vector>
 
-namespace gfx::detail {
+namespace graphoryta::detail {
 // One namespace for every backend in a linked SDK image. Never wrap/reuse a fence owner.
 class GenerationCounter {
     std::atomic<std::uint64_t> next_;

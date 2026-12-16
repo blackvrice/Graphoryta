@@ -6,7 +6,7 @@
 #include <atomic>
 #include <cstdint>
 
-namespace gfx::vulkan {
+namespace graphoryta::vulkan {
 struct ValidationCounter { std::atomic<std::uint64_t> errors{}; };
 inline VKAPI_ATTR VkBool32 VKAPI_CALL validationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
     VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT*, void* user) {

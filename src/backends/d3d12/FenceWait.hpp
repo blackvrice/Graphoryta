@@ -1,10 +1,10 @@
 #pragma once
-#include <graphics/Types.hpp>
+#include <graphoryta/Types.hpp>
 #include <Windows.h>
 #include <chrono>
 #include <utility>
 
-namespace gfx::detail {
+namespace graphoryta::detail {
 // A single monotonic fence timeline, used only on the owning device thread.
 // Keep at most one event registration whose threshold is not yet complete.
 class FenceWaiter {

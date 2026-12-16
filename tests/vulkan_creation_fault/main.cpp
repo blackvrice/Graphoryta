@@ -7,7 +7,7 @@
 #include <string>
 #include <type_traits>
 
-namespace gfx::creationtest {
+namespace graphoryta::creationtest {
 struct Object {std::string kind;std::uint64_t parent{},size{4096};};
 struct Ledger {
     std::map<std::uint64_t,Object> live;
@@ -86,7 +86,7 @@ void run(const Case&test,bool failure){
 }
 }
 int main()try{
-    using namespace gfx::creationtest;
+    using namespace graphoryta::creationtest;
     unsigned totalInvalid{},totalChecks{},totalCreated{};std::cout<<"{\"SDK_source_fingerprint\":\""<<gfx::buildFingerprint()<<"\",\"cases\":[";bool comma{};
     for(auto&test:cases){g={};run(test,true);check(g.injected==1);check(g.live.empty());check(g.created==g.destroyed);auto invalid=g.invalid;totalInvalid+=invalid;
         g.fail.clear();run(test,false);check(g.live.empty());check(g.created==g.destroyed);check(g.invalid==invalid);

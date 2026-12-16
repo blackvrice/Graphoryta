@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-namespace gfx::sandbox_adapter {
+namespace graphoryta::sandbox_adapter {
 
 template <class Tag>
 struct GenerationalHandle {
@@ -637,4 +637,4 @@ private:
     CompletedTimestamps lastCompletedTimestamps;
 };
 
-} // namespace gfx::sandbox_adapter
+} // namespace graphoryta::sandbox_adapter

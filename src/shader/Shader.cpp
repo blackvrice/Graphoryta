@@ -1,23 +1,23 @@
-#include <graphics/Shader.hpp>
+#include <graphoryta/Shader.hpp>
 #include "../backends/vulkan/Spirv.hpp"
-#ifdef GFX_HAS_D3D12
+#ifdef GRAPHORYTA_HAS_D3D12
 #include "D3D12Shader.hpp"
 #include <d3dcompiler.h>
 #include <cstring>
 #endif
-#ifdef GFX_HAS_DXC
+#ifdef GRAPHORYTA_HAS_DXC
 #include <dxcapi.h>
 #include <bit>
 #include <limits>
 #endif
 
-namespace gfx {
+namespace graphoryta {
 namespace {
 bool validStage(ShaderStage stage) {
     return stage == ShaderStage::Vertex || stage == ShaderStage::Fragment || stage == ShaderStage::Compute;
 }
 
-#ifdef GFX_HAS_DXC
+#ifdef GRAPHORYTA_HAS_DXC
 struct DxcRuntime {
     DxcCreateInstanceProc create{};
     DWORD error{};
@@ -65,7 +65,7 @@ Result<ShaderBinary> compileHlsl(std::string_view source, std::string_view entry
         return std::unexpected(Error{ErrorCode::Unsupported, "SM5.1 DXBC does not support Task/Mesh shaders"});
     if (source.empty() || entry.empty() || entry.find('\0') != std::string_view::npos || !validStage(stage))
         return std::unexpected(Error{ErrorCode::InvalidArgument, "Invalid HLSL input"});
-#ifdef GFX_HAS_D3D12
+#ifdef GRAPHORYTA_HAS_D3D12
     Microsoft::WRL::ComPtr<ID3DBlob> binary, errors;
     const std::string name{entry};
     const char* target = stage == ShaderStage::Vertex ? "vs_5_1" : stage == ShaderStage::Fragment ? "ps_5_1" : "cs_5_1";
@@ -85,7 +85,7 @@ Result<ShaderBinary> compileHlslDxil(std::string_view source, std::string_view e
     if (source.empty() || entry.empty() || source.find('\0') != std::string_view::npos ||
         entry.find('\0') != std::string_view::npos || !validStage(stage))
         return std::unexpected(Error{ErrorCode::InvalidArgument, "Invalid DXIL HLSL input"});
-#ifdef GFX_HAS_DXC
+#ifdef GRAPHORYTA_HAS_DXC
     if (entry.size() > std::numeric_limits<int>::max())
         return std::unexpected(Error{ErrorCode::InvalidArgument, "DXIL entry point is too long"});
     const auto entrySize = static_cast<int>(entry.size());
@@ -126,14 +126,14 @@ Result<ShaderBinary> compileHlslDxil(std::string_view source, std::string_view e
 #endif
 }
 
-#ifdef GFX_HAS_D3D12
+#ifdef GRAPHORYTA_HAS_D3D12
 Result<D3D12ShaderReflection> reflectD3D12Shader(const ShaderBinary& shader) {
     D3D12ShaderReflection reflection;
     HRESULT result{};
     if (shader.format == ShaderFormat::DXBC) {
         result = D3DReflect(shader.bytes.data(), shader.bytes.size(), IID_PPV_ARGS(&reflection.native));
     } else if (shader.format == ShaderFormat::DXIL) {
-#ifdef GFX_HAS_DXC
+#ifdef GRAPHORYTA_HAS_DXC
         auto utils = createDxc<IDxcUtils>(CLSID_DxcUtils);
         if (!utils) return std::unexpected(utils.error());
         const DxcBuffer input{shader.bytes.data(), shader.bytes.size(), 0};
@@ -195,7 +195,7 @@ Result<std::vector<ShaderBinding>> reflectShader(const ShaderBinary& shader) {
         if (!reflection) return std::unexpected(reflection.error());
         return std::move(reflection->bindings);
     }
-#ifdef GFX_HAS_D3D12
+#ifdef GRAPHORYTA_HAS_D3D12
     auto reflection = reflectD3D12Shader(shader);
     if (!reflection) return std::unexpected(reflection.error());
     return d3d12ShaderBindings(*reflection);

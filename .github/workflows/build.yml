@@ -1,4 +1,4 @@
-name: Build and correctness
+name: Graphoryta Build and Correctness
 on: [push, pull_request]
 jobs:
   windows:
@@ -14,6 +14,14 @@ jobs:
       - run: python tools/audit_licenses.py --profile sdk --output out/license-audit
       - shell: pwsh
         run: |
+          cmake -S tests/consumer_graphoryta -B out/consumer-graphoryta -A x64 "-DCMAKE_PREFIX_PATH=$pwd/out/install"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build out/consumer-graphoryta --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./out/consumer-graphoryta/Release/graphoryta_consumer.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./out/consumer-graphoryta/Release/graphoryta_dual_link_consumer.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake -S tests/consumer -B out/consumer -A x64 "-DCMAKE_PREFIX_PATH=$pwd/out/install"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build out/consumer --config Release

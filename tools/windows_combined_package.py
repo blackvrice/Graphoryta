@@ -1,18 +1,13 @@
 #!/usr/bin/env python3
-"""Windows x64 combined SDK package: D3D12 + Vulkan in one GraphicsSDK::Core, Debug and Release in one prefix.
+"""Windows x64 combined Graphoryta SDK package: D3D12 + Vulkan in one Graphoryta::Core, Debug and Release in one prefix.
 
-The single-backend release candidates (windows_release_candidate.py, P7-PKG-13) stay as they are. This package is for
-consumers that ship both Windows backends in one executable and build Debug (/MDd) as well as Release (/MD), such as an
-engine that links GraphicsSDK::Core and a UI renderer against the same SDK. Debug libraries carry the `d` postfix and
-embedded debug information (/Z7), so the prefix needs no PDB files.
+Single-backend historical release candidates (windows_release_candidate.py, P7-PKG-13) remain preserved.
+This package ships both Windows backends (D3D12 + Vulkan) in Debug (/MDd, GraphorytaCored.lib) and
+Release (/MD, GraphorytaCore.lib) with embedded debug info (/Z7), plus legacy GraphicsSDK::Core CMake
+and <graphics/...> forwarding compatibility.
 
-    python tools/windows_combined_package.py build --output out/windows-combined [--vulkan-headers <checkout>]
+    python tools/windows_combined_package.py build --output out/graphoryta-combined [--vulkan-headers <checkout>]
     python tools/windows_combined_package.py check --zip <package.zip> --sha256 <hex>
-
-The build refuses a dirty source tree (include/ src/ cmake/ CMakeLists.txt), builds and installs both configurations,
-copies the Vulkan-Headers license (the headers are compiled into the library), builds a relocated consumer in Debug and
-Release that checks the version and that D3D12 and Vulkan are both compiled, and writes the ZIP, its SHA-256 and a
-manifest (file list with sizes and hashes, source commit, toolchain).
 """
 
 from __future__ import annotations
@@ -34,23 +29,32 @@ GENERATOR = ['-G', 'Visual Studio 17 2022', '-A', 'x64']
 SOURCE_PATHS = ['include', 'src', 'cmake', 'CMakeLists.txt']
 
 CONSUMER_CMAKE = """cmake_minimum_required(VERSION 3.25)
-project(GraphicsSDKCombinedConsumer LANGUAGES CXX)
+project(GraphorytaCombinedConsumer LANGUAGES CXX)
+find_package(Graphoryta {version} EXACT CONFIG REQUIRED)
 find_package(GraphicsSDK {version} EXACT CONFIG REQUIRED)
 add_executable(consumer main.cpp)
-target_link_libraries(consumer PRIVATE GraphicsSDK::Core)
+target_link_libraries(consumer PRIVATE Graphoryta::Core GraphicsSDK::Core)
 target_compile_features(consumer PRIVATE cxx_std_23)
 """
 
-CONSUMER_MAIN = """#include <graphics/Graphics.hpp>
+CONSUMER_MAIN = """#include <graphoryta/graphoryta.hpp>
+#include <graphics/Graphics.hpp>
 
 #include <iostream>
 #include <string_view>
+#include <type_traits>
+
+static_assert(std::is_same_v<graphoryta::DeviceDesc, gfx::DeviceDesc>);
 
 int main(int argc, char** argv) {
-    if (argc != 2 || gfx::version != std::string_view(argv[1]) || !gfx::backendCompiled(gfx::Backend::D3D12) ||
-        !gfx::backendCompiled(gfx::Backend::Vulkan) || gfx::backendCompiled(gfx::Backend::Metal))
+    if (argc != 2 || graphoryta::version != std::string_view(argv[1]) ||
+        gfx::version != graphoryta::version ||
+        !graphoryta::backendCompiled(graphoryta::Backend::D3D12) ||
+        !graphoryta::backendCompiled(graphoryta::Backend::Vulkan) ||
+        graphoryta::backendCompiled(graphoryta::Backend::Metal))
         return 1;
-    std::cout << "PASS d3d12+vulkan " << gfx::version << ' ' << gfx::buildFingerprint() << '\\n';
+    std::cout << "PASS d3d12+vulkan " << graphoryta::version << ' '
+              << graphoryta::buildFingerprint() << '\\n';
 }
 """
 
@@ -117,9 +121,11 @@ def build(args: argparse.Namespace) -> None:
     work.mkdir(parents=True)
     sdk_build = work / 'sdk-build'
     configured = run(work / 'sdk-configure.log', [
-        'cmake', '-S', ROOT, '-B', sdk_build, *GENERATOR, '-DGFX_BUILD_TESTS=OFF', '-DGFX_BUILD_EXAMPLES=OFF',
-        '-DGFX_ENABLE_D3D12=ON', '-DGFX_ENABLE_VULKAN=ON', '-DGFX_ENABLE_METAL=OFF', '-DGFX_VULKAN_XCB=OFF',
-        '-DGFX_DXC_INCLUDE_DIR=', f'-DGFX_VULKAN_HEADERS={headers}',
+        'cmake', '-S', ROOT, '-B', sdk_build, *GENERATOR,
+        '-DGRAPHORYTA_BUILD_TESTS=OFF', '-DGRAPHORYTA_BUILD_EXAMPLES=OFF',
+        '-DGRAPHORYTA_ENABLE_D3D12=ON', '-DGRAPHORYTA_ENABLE_VULKAN=ON',
+        '-DGRAPHORYTA_ENABLE_METAL=OFF', '-DGRAPHORYTA_VULKAN_XCB=OFF',
+        '-DGRAPHORYTA_DXC_INCLUDE_DIR=', f'-DGRAPHORYTA_VULKAN_HEADERS={headers}',
         '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded'])
     compiler = re.search(r'CXX compiler identification is MSVC ([0-9.]+)', configured)
     windows_sdk = re.search(r'Selecting Windows SDK version ([0-9.]+)', configured)
@@ -128,28 +134,43 @@ def build(args: argparse.Namespace) -> None:
     for config in CONFIGS:
         run(work / f'sdk-build-{config}.log', ['cmake', '--build', sdk_build, '--config', config, '--parallel'])
         run(work / f'sdk-install-{config}.log', ['cmake', '--install', sdk_build, '--config', config, '--prefix', prefix])
-    for name in ('GraphicsSDKCore.lib', 'GraphicsSDKCored.lib'):
+    for name in ('GraphorytaCore.lib', 'GraphorytaCored.lib'):
         if not (prefix / 'lib' / name).exists():
             fail(f'install is missing lib/{name}')
-    notice = prefix / 'share/GraphicsSDK/third_party/Vulkan-Headers'
+    notice = prefix / 'share/Graphoryta/third_party/Vulkan-Headers'
     notice.mkdir(parents=True)
     shutil.copy2(headers / 'LICENSE.md', notice / 'LICENSE.md')
     headers_commit = subprocess.run(['git', '-C', str(headers), 'rev-parse', 'HEAD'], capture_output=True, text=True)
-    package = dict(schema_version=1, name='GraphicsSDK', version=version, platform='windows-x64',
-                   backends=['d3d12', 'vulkan'], configurations=list(CONFIGS), crt=dict(Debug='MDd', Release='MD'),
-                   source_commit=commit, msvc=compiler[1] if compiler else None,
-                   windows_sdk=windows_sdk[1] if windows_sdk else None,
-                   vulkan_headers_commit=headers_commit.stdout.strip() or None)
-    (prefix / 'share/GraphicsSDK/package.json').write_text(json.dumps(package, indent=2) + '\n', encoding='utf-8')
+    package = dict(
+        schema_version=2,
+        name='Graphoryta',
+        legacy_compat_name='GraphicsSDK',
+        version=version,
+        abi_version=1,
+        os='windows',
+        arch='x64',
+        compiler='msvc',
+        platform='windows-x64',
+        backends=['d3d12', 'vulkan'],
+        configurations=list(CONFIGS),
+        crt=dict(Debug='MDd', Release='MD'),
+        required_dependencies=[],
+        optional_dependencies=['Axiontela (not linked in core package)'],
+        source_commit=commit,
+        msvc=compiler[1] if compiler else None,
+        windows_sdk=windows_sdk[1] if windows_sdk else None,
+        vulkan_headers_commit=headers_commit.stdout.strip() or None,
+    )
+    (prefix / 'share/Graphoryta/package.json').write_text(json.dumps(package, indent=2) + '\n', encoding='utf-8')
 
-    # 다른 경로로 풀어 소비자를 빌드한다 — 설치 경로가 박혀 있지 않은지 본다
-    name = f'GraphicsSDK-{version}-windows-x64-d3d12-vulkan-{commit[:12]}'
+    # Relocated consumer smoke test (verifies zero hardcoded build paths)
+    name = f'Graphoryta-{version}-windows-x64-msvc-d3d12-vulkan-{commit[:12]}'
     archive = output / f'{name}.zip'
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for path in sorted(prefix.rglob('*')):
             if path.is_file():
                 z.write(path, f'{name}/{path.relative_to(prefix).as_posix()}')
-    with tempfile.TemporaryDirectory(prefix='gfx combined ') as temp:
+    with tempfile.TemporaryDirectory(prefix='graphoryta combined ') as temp:
         relocated = Path(temp) / 'relocated sdk'
         with zipfile.ZipFile(archive) as z:
             z.extractall(relocated)
@@ -171,8 +192,14 @@ def check(args: argparse.Namespace) -> None:
         fail(f'{archive.name}: sha256 {digest} != {args.sha256}')
     with zipfile.ZipFile(archive) as z:
         names = z.namelist()
-    for need in ('lib/GraphicsSDKCore.lib', 'lib/GraphicsSDKCored.lib', 'lib/cmake/GraphicsSDK/GraphicsSDKConfig.cmake',
-                 'share/GraphicsSDK/package.json'):
+    for need in (
+        'lib/GraphorytaCore.lib',
+        'lib/GraphorytaCored.lib',
+        'lib/cmake/Graphoryta/GraphorytaConfig.cmake',
+        'lib/cmake/Graphoryta/GraphorytaDependency.cmake',
+        'lib/cmake/GraphicsSDK/GraphicsSDKConfig.cmake',
+        'share/Graphoryta/package.json',
+    ):
         if not any(n.endswith('/' + need) for n in names):
             fail(f'{archive.name}: missing {need}')
     print(f'{archive.name}: OK ({len(names)} files)')

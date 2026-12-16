@@ -44,7 +44,7 @@ jobs:
             layer=$(python3 -c 'import json;from pathlib import Path;r=json.load(open("out/linux-xcb-validation-evidence/runtime/receipt.json"));print(Path(r["layer_manifest"]["path"]).parent)')
             flags+=(--validation-dir "$layer")
           fi
-          python3 tools/run_linux_xcb_present.py --binary out/present-consumer/gfx_xcb_present --proxy out/present-consumer/proxy/libvulkan.so.1 --sdk-library out/present-install/lib/libGraphicsSDKCore.a --icd "${icds[0]}" --output out/present-evidence "${flags[@]}"
+          python3 tools/run_linux_xcb_present.py --binary out/present-consumer/gfx_xcb_present --proxy out/present-consumer/proxy/libvulkan.so.1 --sdk-library out/present-install/lib/libGraphorytaCore.a --icd "${icds[0]}" --output out/present-evidence "${flags[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

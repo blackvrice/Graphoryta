@@ -189,9 +189,9 @@ def run(a):
     for p in sorted(pathlib.Path('/sys/bus/pci/devices').glob('*')):
         if (p/'class').read_text().strip() in ('0x030000','0x030200','0x038000'):pci.append(dict(address=p.name,vendor_id=int((p/'vendor').read_text(),16),device_id=int((p/'device').read_text(),16),driver=(p/'driver').resolve().name if (p/'driver').exists() else None))
     selected=select(inventory['inventory'],uuid,a.mode,pci);libraries=driver_libraries(icd,stderr.decode(errors='replace'),inventory['loader_path'])
-    installed_library=install/'lib/libGraphicsSDKCore.a';require(sha(installed_library)==sha(sdk/'libGraphicsSDKCore.a'),'Installed SDK library differs')
+    installed_library=install/'lib/libGraphorytaCore.a';require(sha(installed_library)==sha(sdk/'libGraphorytaCore.a'),'Installed SDK library differs')
     for p in (ROOT/'include').rglob('*.hpp'):require(sha(p)==sha(install/'include'/p.relative_to(ROOT/'include')),'Installed SDK header differs')
-    frozen=[record(p) for p in sorted(set(sources+[runtime_path,layer,manifest,icd,exe,probe_build/'linux_comparison_selection',sdk/'libGraphicsSDKCore.a',installed_library,sdl/'libSDL3.a',out/'settings/vk_layer_settings.txt']+[pathlib.Path(x['path']) for x in libraries]))]
+    frozen=[record(p) for p in sorted(set(sources+[runtime_path,layer,manifest,icd,exe,probe_build/'linux_comparison_selection',sdk/'libGraphorytaCore.a',installed_library,sdl/'libSDL3.a',out/'settings/vk_layer_settings.txt']+[pathlib.Path(x['path']) for x in libraries]))]
     for project in (sdk,sdl,probe_build):frozen += [record(project/n) for n in ('CMakeCache.txt','compile_commands.json','build.ninja')]
     r=dict(task='P3-BEN-07',status='running',source_commit=commit,mode=a.mode,device_uuid=uuid,inventory=inventory['inventory'],environment=inventory['environment'],selected=selected,pci=pci,
            SDK_source_fingerprint=sdk_fingerprint(ROOT),probe_fingerprint=fingerprint(),SDL_commit=sdl_pin,Vulkan_Headers_commit=HEADERS,probe=record(exe),icd=record(icd),loader_path=inventory['loader_path'],runtime_libraries=libraries,

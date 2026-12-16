@@ -26,7 +26,7 @@ jobs:
         run: |
           mapfile -t icds < <(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json')
           test "${#icds[@]}" -eq 1
-          python3 tools/run_vulkan_markers.py --binary out/marker-observer/gfx_marker_observe --layer out/marker-observer/libVkLayer_gfx_marker.so --manifest-dir out/marker-observer/Release --sdk-library out/marker-install/lib/libGraphicsSDKCore.a --icd "${icds[0]}" --require-software --output out/marker-evidence
+          python3 tools/run_vulkan_markers.py --binary out/marker-observer/gfx_marker_observe --layer out/marker-observer/libVkLayer_gfx_marker.so --manifest-dir out/marker-observer/Release --sdk-library out/marker-install/lib/libGraphorytaCore.a --icd "${icds[0]}" --require-software --output out/marker-evidence
       - uses: actions/upload-artifact@v4
         if: always()
         with:

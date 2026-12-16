@@ -2,6 +2,19 @@
 
 All notable changes to **Graphoryta** (formerly **GraphicsSDK**) are documented in this file.
 
+## [0.3.1] - 2026-12-16 — Cross-Platform CI & Packaging Compatibility
+
+### Fixed
+- `CMakeLists.txt`: Fixed `graphoryta_compat_option` macro argument expansion when `WIN32` is empty on Linux/macOS, resolving configure failures across all non-Windows CI workflows.
+- `tools/audit_licenses.py`: Updated Windows SDK license/compiler-read audit targets from `GraphicsSDKCore` to `GraphorytaCore` and added `include/graphoryta/` to reviewed own compiler inputs.
+- `tools/linux_package.py`, `tools/audit_linux_package.py`, `licenses/linux-vulkan-policy.json`: Resolved preset/legacy option conflicts (`-DGRAPHORYTA_*`), added `include/graphoryta/*.hpp` to Linux Vulkan own compiler inputs, and extended relocated package payload auditing to verify `Graphoryta` + legacy `GraphicsSDK` compatibility layouts while preserving historical `0.0.1` replay tests.
+- `tools/run_linux_*.py`, `tools/linux_comparison.py`, `tools/vulkan_spirv.py`, `tools/metal_spirv.py`, and Linux/Vulkan GitHub Actions workflows: Updated static library paths (`libGraphorytaCore.a`), CMake cache keys (`GRAPHORYTA_*`), and configure flags.
+- `tools/macos_core.py`: Added dual support for current `Graphoryta` builds (12 CPU contracts including `graphoryta_compat_contracts`, `libGraphorytaCore.a`, `GRAPHORYTA_*` cache keys) while keeping historical `0.0.1` macOS Core receipt replay intact.
+- `tools/windows_combined_package.py`: Aligned `package.json` `abi_version` (`3`) with `GRAPHORYTA_ABI_VERSION`.
+
+### Changed
+- Bumped SDK version to `0.3.1` (`CMakeLists.txt`, `include/graphoryta/Backend.hpp`, compatibility and installed-consumer tests) while keeping `GRAPHORYTA_ABI_VERSION=3` (`SameMinorVersion` compatible).
+
 ## [0.3.0] - 2026-12-16 — Parallel Graphics & RenderGraph
 
 ### Added

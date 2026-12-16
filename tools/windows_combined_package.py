@@ -146,7 +146,7 @@ def build(args: argparse.Namespace) -> None:
         name='Graphoryta',
         legacy_compat_name='GraphicsSDK',
         version=version,
-        abi_version=1,
+        abi_version=3,
         os='windows',
         arch='x64',
         compiler='msvc',

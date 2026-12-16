@@ -19,9 +19,11 @@ TESTS=dict(core_contracts='CoreTests',adapter_contracts='AdapterTests',memory_bu
     vertex_layout_contracts='VertexInputTests',binding_layout_contracts='BindingTests',render_pass_contracts='RenderPassTests',
     spirv_interface_contracts='SpirvTests',spirv_vertex_contracts='SpirvVertexTests',spirv_binding_contracts='SpirvBindingTests',
     vulkan_timestamp_math='VulkanTimestampMathTests',vulkan_creation_ownership='VulkanCreationTests')
+CURRENT_TESTS=dict(TESTS,graphoryta_compat_contracts='GraphorytaCompatTests')
 CORE=('src/foundation/Backend.cpp','src/foundation/VertexInput.cpp','src/foundation/Bindings.cpp',
       'src/foundation/RenderPass.cpp','src/shader/Shader.cpp')
 UNITS=(*CORE,*(f'tests/{name}.cpp' for name in TESTS.values()),'examples/Triangle.cpp','examples/IndexedQuads.cpp')
+CURRENT_UNITS=(*CORE,*(f'tests/{name}.cpp' for name in CURRENT_TESTS.values()),'examples/Triangle.cpp','examples/IndexedQuads.cpp')
 SCOPE=dict(GPU_executed=False,Metal_backend_accepted=False,physical_GPU_accepted=False,
     P3_LNX_15_completed=False,P4_MTL_01_completed=False,P4_MTL_09_completed=False,performance_accepted=False)
 
@@ -30,9 +32,9 @@ def exact(value,expected):
     require(all(k in value and type(value[k]) is type(v) and value[k]==v for k,v in expected.items()),'macOS evidence scope/metadata differs')
 
 
-def junit(data):
+def junit(data,expected_tests=TESTS):
     root=ET.fromstring(data);rows=root.findall('.//testcase')
-    require(len(rows)==len(TESTS) and {r.get('name') for r in rows}==set(TESTS),'Missing/duplicate CPU tests')
+    require(len(rows)==len(expected_tests) and {r.get('name') for r in rows}==set(expected_tests),'Missing/duplicate CPU tests')
     for row in rows:
         require(row.get('status')=='run' and not any(row.find(k) is not None for k in ('failure','error','skipped')),'CPU test not passed')
         duration=float(row.get('time','nan'));require(math.isfinite(duration) and duration>=0,'Invalid CPU test duration')
@@ -45,7 +47,7 @@ def compile_graph(commands,units,arch,sdk):
         args=shlex.split(row['command'])
         require('-arch' in args and args[args.index('-arch')+1]==arch and '-isysroot' in args and args[args.index('-isysroot')+1]==sdk,'Compiler architecture/SDK differs')
         require('-O2' in args and '-DNDEBUG' in args and any(v in args for v in ('-std=c++23','-std=gnu++23')),'Release/C++23 compiler flags absent')
-        require(not any(v.startswith(('-DGFX_HAS_','-flto')) or v in ('-O0','-O1','-O3','-Os','-Ofast') for v in args),'Unexpected backend/optimization')
+        require(not any(v.startswith(('-DGFX_HAS_','-DGRAPHORYTA_HAS_','-flto')) or v in ('-O0','-O1','-O3','-Os','-Ofast') for v in args),'Unexpected backend/optimization')
 
 
 def validate_python(folder,r):
@@ -83,15 +85,22 @@ def check(folder,python=None,live=False):
         require(c['CMAKE_BUILD_TYPE']=='Release' and c['CMAKE_OSX_ARCHITECTURES']==r['architecture'] and c['CMAKE_OSX_SYSROOT']==r['sdk_path'],'Build cache target differs')
         require(c['CMAKE_CXX_FLAGS_RELEASE']=='-O2 -DNDEBUG' and c['CMAKE_INTERPROCEDURAL_OPTIMIZATION']=='OFF' and c['CMAKE_UNITY_BUILD']=='OFF','Build policy differs')
     c=cache(folder/'core-cache.txt')
-    require(all(c[k]=='OFF' for k in ('GFX_ENABLE_D3D12','GFX_ENABLE_VULKAN','GFX_VULKAN_XCB','GFX_VULKAN_VALIDATION_TESTS')) and c['GFX_BUILD_TESTS']=='ON','GPU backend or missing CPU tests')
-    require(c.get('GFX_ENABLE_METAL','OFF')=='OFF','Metal enabled in CPU-only Core evidence')
+    is_graphoryta='GRAPHORYTA_ENABLE_D3D12' in c
+    if is_graphoryta:
+        require(all(c[k]=='OFF' for k in ('GRAPHORYTA_ENABLE_D3D12','GRAPHORYTA_ENABLE_VULKAN','GRAPHORYTA_VULKAN_XCB','GRAPHORYTA_VULKAN_VALIDATION_TESTS')) and c['GRAPHORYTA_BUILD_TESTS']=='ON','GPU backend or missing CPU tests')
+        require(c.get('GRAPHORYTA_ENABLE_METAL','OFF')=='OFF','Metal enabled in CPU-only Core evidence')
+        expected_tests,expected_units=CURRENT_TESTS,CURRENT_UNITS
+    else:
+        require(all(c[k]=='OFF' for k in ('GFX_ENABLE_D3D12','GFX_ENABLE_VULKAN','GFX_VULKAN_XCB','GFX_VULKAN_VALIDATION_TESTS')) and c['GFX_BUILD_TESTS']=='ON','GPU backend or missing CPU tests')
+        require(c.get('GFX_ENABLE_METAL','OFF')=='OFF','Metal enabled in CPU-only Core evidence')
+        expected_tests,expected_units=TESTS,UNITS
     c=cache(folder/'consumer-cache.txt')
     require(c['GraphicsSDK_DIR']==r['install_directory']+'/lib/cmake/GraphicsSDK','Consumer package escaped fresh installation')
-    compile_graph(read(folder/'core-commands.json'),[r['source_directory']+'/'+n for n in UNITS],r['architecture'],r['sdk_path'])
+    compile_graph(read(folder/'core-commands.json'),[r['source_directory']+'/'+n for n in expected_units],r['architecture'],r['sdk_path'])
     commands=read(folder/'consumer-commands.json')
     compile_graph(commands,[r['source_directory']+'/tests/macos_core_consumer/main.cpp'],r['architecture'],r['sdk_path'])
     require(r['install_directory']+'/include' in shlex.split(commands[0]['command']) and r['source_directory']+'/include' not in commands[0]['command'],'Consumer did not use installed headers')
-    junit((folder/'cpu-tests.xml').read_bytes())
+    junit((folder/'cpu-tests.xml').read_bytes(),expected_tests)
     exact(read(folder/'consumer.json'),dict(schema_version=1,contract='installed_core_cpu_only_v1',SDK_source_fingerprint=r['SDK_source_fingerprint'],pointer_bits=64,D3D12_compiled=False,Vulkan_compiled=False,Metal_compiled=False,GPU_executed=False))
     require(json.loads((folder/'commands/consumer.stdout').read_text())==read(folder/'consumer.json'),'Consumer raw/parsed output differs')
     require(read(folder/'commands.json')==r['commands'],'Command receipt drift')
@@ -104,7 +113,7 @@ def check(folder,python=None,live=False):
         last=command['finished']
     if live:require(unchanged(r['frozen_inputs']),'Source/build/install input changed')
     tests=validate_python(python,r) if python else None
-    return dict(architecture=r['architecture'],CPU_CTests=len(TESTS),installed_consumer_passed=True,Python_contracts=tests,**SCOPE)
+    return dict(architecture=r['architecture'],CPU_CTests=len(expected_tests),installed_consumer_passed=True,Python_contracts=tests,**SCOPE)
 
 
 def run(a):
@@ -133,12 +142,12 @@ def run(a):
     require(not any(p.exists() for p in (build,consumer,install)),'Fresh build/install roots required')
     flags=['-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DCMAKE_CXX_COMPILER='+compiler,'-DCMAKE_OSX_ARCHITECTURES='+a.architecture,'-DCMAKE_OSX_SYSROOT='+sdk,
         '-DCMAKE_CXX_FLAGS=','-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG','-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF','-DCMAKE_UNITY_BUILD=OFF','-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
-    call('configure',['cmake','-S',ROOT,'-B',build,*flags,'-DCMAKE_INSTALL_PREFIX='+str(install),'-DCMAKE_INSTALL_LIBDIR=lib','-DGFX_ENABLE_D3D12=OFF','-DGFX_ENABLE_VULKAN=OFF','-DGFX_ENABLE_METAL=OFF','-DGFX_VULKAN_XCB=OFF','-DGFX_VULKAN_VALIDATION_TESTS=OFF','-DGFX_BUILD_TESTS=ON','-DGFX_BUILD_EXAMPLES=ON'])
+    call('configure',['cmake','-S',ROOT,'-B',build,*flags,'-DCMAKE_INSTALL_PREFIX='+str(install),'-DCMAKE_INSTALL_LIBDIR=lib','-DGRAPHORYTA_ENABLE_D3D12=OFF','-DGRAPHORYTA_ENABLE_VULKAN=OFF','-DGRAPHORYTA_ENABLE_METAL=OFF','-DGRAPHORYTA_VULKAN_XCB=OFF','-DGRAPHORYTA_VULKAN_VALIDATION_TESTS=OFF','-DGRAPHORYTA_BUILD_TESTS=ON','-DGRAPHORYTA_BUILD_EXAMPLES=ON'])
     call('build',['cmake','--build',build,'--parallel','3','--verbose'])
     listing=json.loads(call('list-tests',['ctest','--test-dir',build,'--show-only=json-v1']))
-    require(len(listing['tests'])==len(TESTS) and {r['name'] for r in listing['tests']}==set(TESTS),'Unexpected CPU suite')
+    require(len(listing['tests'])==len(CURRENT_TESTS) and {r['name'] for r in listing['tests']}==set(CURRENT_TESTS),'Unexpected CPU suite')
     call('ctest',['ctest','--test-dir',build,'--output-on-failure','--no-tests=error','--timeout','120','--output-junit',out/'cpu-tests.xml'])
-    call('install',['cmake','--install',build]);call('library-arch',['lipo','-archs',install/'lib/libGraphicsSDKCore.a'])
+    call('install',['cmake','--install',build]);call('library-arch',['lipo','-archs',install/'lib/libGraphorytaCore.a'])
     call('consumer-configure',['cmake','-S',ROOT/'tests/macos_core_consumer','-B',consumer,*flags,'-DCMAKE_PREFIX_PATH='+str(install)])
     call('consumer-build',['cmake','--build',consumer,'--verbose']);call('consumer-arch',['lipo','-archs',consumer/'macos_core_consumer'])
     value=json.loads(call('consumer',[consumer/'macos_core_consumer',fp]));save(out/'consumer.json',value)
@@ -149,7 +158,7 @@ def run(a):
         for item in frozen:z.write(item['path'],pathlib.Path(item['path']).relative_to(ROOT).as_posix())
     installed=[dict(path=p.relative_to(install/'include').as_posix(),sha256=sha(p)) for p in sorted((install/'include').rglob('*.hpp'))]
     require({x['path'] for x in installed}=={p.relative_to(ROOT/'include').as_posix() for p in (ROOT/'include').rglob('*.hpp')},'Installed header inventory differs')
-    frozen+= [record(p) for p in (build/'CMakeCache.txt',build/'compile_commands.json',consumer/'CMakeCache.txt',consumer/'compile_commands.json',install/'lib/libGraphicsSDKCore.a',consumer/'macos_core_consumer')]
+    frozen+= [record(p) for p in (build/'CMakeCache.txt',build/'compile_commands.json',consumer/'CMakeCache.txt',consumer/'compile_commands.json',install/'lib/libGraphorytaCore.a',consumer/'macos_core_consumer')]
     frozen+= [record(p) for p in (install/'include').rglob('*.hpp')]
     r=dict(schema_version=1,scope='macos-core-cpu-v1',status='completed',source_commit=commit,system='Darwin',architecture=a.architecture,pointer_bits=64,
         github_run_id=os.environ.get('GITHUB_RUN_ID'),runner_image=os.environ.get('ImageOS'),source_directory=str(ROOT),install_directory=str(install),sdk_path=sdk,

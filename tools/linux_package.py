@@ -107,9 +107,9 @@ def main():
     def launchers(directory):
         return ['-DCMAKE_CXX_COMPILER_LAUNCHER=' + ';'.join((sys.executable, launcher, 'compile', str(directory))), '-DCMAKE_CXX_LINKER_LAUNCHER=' + ';'.join((sys.executable, launcher, 'link', str(directory)))]
 
-    config = ['cmake', '--preset', 'linux-vulkan', '-B', build, '-DCMAKE_INSTALL_PREFIX=' + str(install), '-DCMAKE_CXX_COMPILER=g++-14', '-DGFX_BUILD_TESTS=OFF', '-DGFX_BUILD_EXAMPLES=OFF', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
+    config = ['cmake', '--preset', 'linux-vulkan', '-B', build, '-DCMAKE_INSTALL_PREFIX=' + str(install), '-DCMAKE_CXX_COMPILER=g++-14', '-DGRAPHORYTA_BUILD_TESTS=OFF', '-DGRAPHORYTA_BUILD_EXAMPLES=OFF', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
     if xcb:
-        config.append('-DGFX_VULKAN_XCB=ON')
+        config.append('-DGRAPHORYTA_VULKAN_XCB=ON')
     if args.debug_info:
         mapped_source = shlex.quote(f'-ffile-prefix-map={ROOT}=.')
         config.append(f'-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g {mapped_source}')
@@ -122,7 +122,7 @@ def main():
     require(actual_vendor == set(vendor), 'Actual Vulkan header set differs from reviewed policy')
     require(any(p.endswith('/xcb/xcb.h') for row in rows for p in row['inputs']) == xcb,
             'Actual XCB header use differs from the build profile')
-    library = build / 'libGraphicsSDKCore.a'
+    library = build / 'libGraphorytaCore.a'
     library_sha = audit.sha(library)
     members = run('archive-members', ['ar', 't', library]).splitlines()
     require(len(members) == len(set(members)) == 6, 'Archive members differ')
@@ -134,19 +134,21 @@ def main():
     run('install-sdk', ['cmake', '--install', build])
     apache = headers_root / 'LICENSES/Apache-2.0.txt'
     notices = audit.notice(ROOT, actual_vendor, apache)
-    (install / 'share/GraphicsSDK/THIRD_PARTY_NOTICES.txt').write_bytes(notices.encode())
+    (install / 'share/Graphoryta/THIRD_PARTY_NOTICES.txt').write_bytes(notices.encode())
     (output / 'THIRD_PARTY_NOTICES.txt').write_bytes(notices.encode())
     headers = sorted((ROOT / 'include/graphics').glob('*.hpp'))
-    require(len(headers) == 13, 'Public header allowlist differs')
-    audit.payload(install, headers, notices, library_sha)
+    graphoryta_headers = sorted((ROOT / 'include/graphoryta').glob('*.hpp'))
+    require(len(headers) == 13 and len(graphoryta_headers) == 14, 'Public header allowlist differs')
+    audit.payload(install, headers, notices, library_sha, graphoryta_headers=graphoryta_headers)
     for source, destination in ((install, prefix), (build, retired)):
         require(source.resolve().is_relative_to(ROOT / 'out') and destination.resolve().is_relative_to(ROOT / 'out') and not destination.exists(), 'Unsafe relocation')
         source.rename(destination)
     require(not install.exists() and not build.exists(), 'Original prefixes still exist')
-    for config_file in (prefix / 'lib/cmake/GraphicsSDK').glob('*.cmake'):
-        text = config_file.read_text()
-        require(all(str(p) not in text for p in (ROOT, build, install, retired)), 'Non-relocatable exported CMake file')
-    installed = {(prefix / 'include/graphics' / h.name).resolve() for h in headers}
+    for cmake_dir in (prefix / 'lib/cmake/Graphoryta', prefix / 'lib/cmake/GraphicsSDK'):
+        for config_file in cmake_dir.glob('*.cmake'):
+            text = config_file.read_text()
+            require(all(str(p) not in text for p in (ROOT, build, install, retired)), 'Non-relocatable exported CMake file')
+    installed = {(prefix / 'include/graphics' / h.name).resolve() for h in headers} | {(prefix / 'include/graphoryta' / h.name).resolve() for h in graphoryta_headers}
     external = pathlib.Path(tempfile.mkdtemp(prefix='graphics-sdk-consumer-')).resolve()
     require(not external.is_relative_to(ROOT), 'Consumer must be outside the repository')
     copied = set()
@@ -175,7 +177,7 @@ def main():
     require(len(compiles) == len(links) == 9, 'Nine external compile/link commands required')
     objects = {pathlib.Path(r['output']).resolve() for r in compiles}
     link_inputs = set()
-    archive = (prefix / 'lib/libGraphicsSDKCore.a').resolve()
+    archive = (prefix / 'lib/libGraphorytaCore.a').resolve()
     for path in sorted((output / 'consumer-capture').glob('*.map')):
         trace = path.with_suffix('.stdout').read_text().splitlines()
         actual = set()
@@ -189,7 +191,7 @@ def main():
             require(candidate in objects or candidate == archive or audit.classify(candidate, set(), set(), set(), {}) == 'system', 'Unexpected linker input')
             actual.add(candidate)
         require(archive in actual and len(actual & objects) == 1, 'Linker did not use relocated SDK and one client object')
-        require('libGraphicsSDKCore.a(' in path.read_text(), 'Archive member extraction missing from GNU map')
+        require('libGraphorytaCore.a(' in path.read_text(), 'Archive member extraction missing from GNU map')
         link_inputs |= actual
     require(len(list((output / 'consumer-capture').glob('*.map'))) == 9, 'Nine actual GNU link maps required')
     for path in sorted(link_inputs):
@@ -211,7 +213,7 @@ def main():
         owners.append(dict(path=filename, attempts=attempts))
     (output / 'system-input-owners.json').write_text(json.dumps(owners, indent=2) + '\n')
     cpu = run('installed-cpu', [client_build / 'cpu_consumer'])
-    require('GraphicsSDK 0.0.1' in cpu, 'Generic CPU consumer output missing')
+    require('GraphicsSDK 0.3.1' in cpu or 'Graphoryta 0.3.1' in cpu, 'Generic CPU consumer output missing')
     results = []
     for name, suite in SUITES.items():
         target = ('render' if name == 'color-pass' else name) + '_consumer'
@@ -229,21 +231,21 @@ def main():
         require(not re.search(r'NEEDED.*(?:vulkan|VkLayer|lvp|libxcb)', dynamic, re.I),
                 'External Vulkan/XCB runtime directly linked into Core consumer')
         results.append(dict(suite=name, **counts, executable_sha256=audit.sha(executable), validation=False))
-    inventory = audit.payload(prefix, headers, notices, library_sha)
-    require((prefix / 'share/GraphicsSDK/LICENSE').read_bytes() == (ROOT / 'LICENSE').read_bytes(), 'Own MIT license changed')
+    inventory = audit.payload(prefix, headers, notices, library_sha, graphoryta_headers=graphoryta_headers)
+    require((prefix / 'share/Graphoryta/LICENSE').read_bytes() == (ROOT / 'LICENSE').read_bytes(), 'Own MIT license changed')
     for name, source in (('sdk', retired), ('consumer', client_build)):
         for filename in ('CMakeCache.txt', 'compile_commands.json'):
             shutil.copyfile(source / filename, output / (name + '-' + filename))
     package = output / 'GraphicsSDK-linux-verification.zip'
     audit.package_zip(prefix, package, inventory)
-    require(sdk_fingerprint(ROOT) == fp and audit.sha(retired / 'libGraphicsSDKCore.a') == library_sha, 'SDK changed during acceptance')
-    source_paths = sorted(set(policy['own_compiler_inputs'] + client_files + ['CMakeLists.txt', 'CMakePresets.json', 'cmake/GraphicsSDKConfig.cmake.in', 'LICENSE', 'licenses/linux-vulkan-policy.json', 'tools/linux_package.py', 'tools/linux_build_capture.py', 'tools/audit_linux_package.py', 'tools/audit_licenses.py', 'tests/test_linux_package_audit.py', 'tests/linux_package_consumer/CMakeLists.txt', '.github/workflows/linux-vulkan-package.yml'] + ['tools/run_linux_' + n + '.py' for n in ('validation', 'device', 'draw', 'input', 'depth', 'timestamp')]))
+    require(sdk_fingerprint(ROOT) == fp and audit.sha(retired / 'libGraphorytaCore.a') == library_sha, 'SDK changed during acceptance')
+    source_paths = sorted(set(policy['own_compiler_inputs'] + client_files + ['CMakeLists.txt', 'CMakePresets.json', 'cmake/GraphorytaConfig.cmake.in', 'cmake/GraphorytaDependency.cmake', 'cmake/GraphicsSDKConfig.cmake.in', 'LICENSE', 'licenses/linux-vulkan-policy.json', 'tools/linux_package.py', 'tools/linux_build_capture.py', 'tools/audit_linux_package.py', 'tools/audit_licenses.py', 'tests/test_linux_package_audit.py', 'tests/linux_package_consumer/CMakeLists.txt', '.github/workflows/linux-vulkan-package.yml'] + ['tools/run_linux_' + n + '.py' for n in ('validation', 'device', 'draw', 'input', 'depth', 'timestamp')]))
     def record(path):
         return dict(path=path.relative_to(ROOT).as_posix(), bytes=path.stat().st_size, sha256=audit.sha(path))
     receipt = dict(schema_version=1, task='P3-LNX-12', source_commit=commit, github_run_id=os.environ.get('GITHUB_RUN_ID'), native_SDK_source_fingerprint=fp,
         platform=dict(os_release=platform.freedesktop_os_release(), kernel=platform.release(), machine=platform.machine()), environment=overrides,
         external_project=str(external), original_build_absent=not build.exists(), original_install_absent=not install.exists(), relocated_prefix=str(prefix),
-        SDK_library=dict(bytes=(prefix / 'lib/libGraphicsSDKCore.a').stat().st_size, sha256=library_sha), archive_members=member_hashes,
+        SDK_library=dict(bytes=(prefix / 'lib/libGraphorytaCore.a').stat().st_size, sha256=library_sha), archive_members=member_hashes,
         captured_commands=captured, actual_inputs=sorted(input_inventory.values(), key=lambda r:r['path']), external_client_copies=copies,
         reviewed_headers=dict(policy['dependency'], reviewed_headers=reviewed),
         apache_license=dict(sha256=audit.sha(apache), bytes=apache.stat().st_size),

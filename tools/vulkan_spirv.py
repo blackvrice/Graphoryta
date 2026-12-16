@@ -181,9 +181,9 @@ def run(args, out, work, dxc, validator, hashes, invoke):
     shutil.copyfile(ROOT/'tests/PipelineCacheSupport.hpp', consumer/'PipelineCacheSupport.hpp')
     shutil.copytree(consumer, out/'consumer-source')
     compiler = ('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', f'-DCMAKE_CXX_COMPILER={args.compiler}')
-    invoke('sdk-configure', 'cmake', '-S', ROOT, '-B', sdk, *compiler, '-DGFX_ENABLE_D3D12=OFF',
-           '-DGFX_ENABLE_VULKAN=ON', '-DGFX_BUILD_TESTS=OFF', '-DGFX_BUILD_EXAMPLES=OFF',
-           f'-DGFX_VULKAN_HEADERS={headers}')
+    invoke('sdk-configure', 'cmake', '-S', ROOT, '-B', sdk, *compiler, '-DGRAPHORYTA_ENABLE_D3D12=OFF',
+           '-DGRAPHORYTA_ENABLE_VULKAN=ON', '-DGRAPHORYTA_BUILD_TESTS=OFF', '-DGRAPHORYTA_BUILD_EXAMPLES=OFF',
+           f'-DGRAPHORYTA_VULKAN_HEADERS={headers}')
     invoke('sdk-build', 'cmake', '--build', sdk, '--parallel', args.jobs)
     invoke('sdk-install', 'cmake', '--install', sdk, '--prefix', package)
     invoke('consumer-configure', 'cmake', '-S', consumer, '-B', build, *compiler, f'-DPACKAGE_ROOT={package}')

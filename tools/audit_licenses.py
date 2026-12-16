@@ -17,26 +17,26 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SDK_DIRS = {"llgl": ".deps/LLGL", "sdl": ".deps/SDL"}
 TRACE_DIRS = {
-    "core": "out/core/GraphicsSDKCore.dir/Release",
+    "core": "out/core/GraphorytaCore.dir/Release",
     "llgl": "out/llgl/LLGL.dir/Release",
     "llgl_d3d12": "out/llgl/sources/Renderer/Direct3D12/LLGL_Direct3D12.dir/Release",
     "llgl_dxcommon": "out/llgl/sources/Renderer/DXCommon/LLGL_DXCommon.dir/Release",
     "sdl": "out/sdl/SDL3-static.dir/Release",
     "benchmark": "out/bench/gfx_bench.dir/Release",
-    "benchmark_core": "out/bench/sdk/GraphicsSDKCore.dir/Release",
+    "benchmark_core": "out/bench/sdk/GraphorytaCore.dir/Release",
 }
 ARTIFACTS = {
-    "core": "out/core/Release/GraphicsSDKCore.lib",
+    "core": "out/core/Release/GraphorytaCore.lib",
     "llgl": "out/llgl/build/Release/LLGL.dll",
     "llgl_d3d12": "out/llgl/build/Release/LLGL_Direct3D12.dll",
     "llgl_dxcommon": "out/llgl/build/Release/LLGL_DXCommon.lib",
     "sdl": "out/sdl/Release/SDL3-static.lib",
     "benchmark": "out/bench/Release/gfx_bench.exe",
-    "benchmark_core": "out/bench/sdk/Release/GraphicsSDKCore.lib",
+    "benchmark_core": "out/bench/sdk/Release/GraphorytaCore.lib",
     "llgl_import": "out/llgl/build/Release/LLGL.lib",
 }
 PROJECTS = {
-    "core": "out/core/GraphicsSDKCore.vcxproj",
+    "core": "out/core/GraphorytaCore.vcxproj",
     "llgl_d3d12": "out/llgl/sources/Renderer/Direct3D12/LLGL_Direct3D12.vcxproj",
     "benchmark": "out/bench/gfx_bench.vcxproj",
 }
@@ -161,7 +161,7 @@ def actual_link_evidence(root, trace_dirs=None, artifacts=None, names=("benchmar
 def sdk_fingerprint(root):
     files = list((root / "include").rglob("*.hpp")) + list((root / "src").rglob("*.cpp")) + list((root / "src").rglob("*.hpp")) + [root / "CMakeLists.txt"]
     digest = hashlib.sha256()
-    for path in sorted(files):
+    for path in sorted(files, key=lambda p: p.relative_to(root).as_posix()):
         digest.update((path.relative_to(root).as_posix() + "|" + sha256(path.read_bytes()) + "\n").encode())
     return digest.hexdigest()
 
@@ -177,7 +177,9 @@ def installed_presentation_header(root, path):
 
 
 def verify_presentation_library(root):
-    installed = root / "out/install/lib/GraphicsSDKCore.lib"
+    installed = root / "out/install/lib/GraphorytaCore.lib"
+    if not installed.is_file():
+        installed = root / "out/install/lib/GraphicsSDKCore.lib"
     if not installed.is_file() or installed.read_bytes() != (root / ARTIFACTS["core"]).read_bytes():
         raise AuditError("Presentation consumer links a missing or stale installed SDK library")
 
@@ -193,7 +195,8 @@ def validate_package_entries(entries, required):
             raise AuditError(f"Duplicate package member: {name}")
         names.add(key)
         allowed = key in {member.casefold() for member in required} or key in {
-            "share/graphicssdk/readme.md", "share/graphicssdk/build.md"}
+            "share/graphicssdk/readme.md", "share/graphicssdk/build.md",
+            "share/graphoryta/readme.md", "share/graphoryta/build.md"}
         if not allowed:
             raise AuditError(f"Unaudited package member: {name}")
     by_name = {name: data for name, data in entries}
@@ -202,12 +205,24 @@ def validate_package_entries(entries, required):
             raise AuditError(f"Missing or changed required package payload: {name}")
 
 def audit_package(root, package):
-    required = {"share/GraphicsSDK/LICENSE": (root / "LICENSE").read_bytes(), "lib/GraphicsSDKCore.lib": (root / ARTIFACTS["core"]).read_bytes()}
-    for header in sorted((root / "include/graphics").glob("*.hpp")):
-        required["include/graphics/" + header.name] = header.read_bytes()
-    for name in ("GraphicsSDKConfig.cmake", "GraphicsSDKConfigVersion.cmake", "GraphicsSDKTargets.cmake", "GraphicsSDKTargets-release.cmake"):
-        source = root / "out/install/lib/cmake/GraphicsSDK" / name
-        required["lib/cmake/GraphicsSDK/" + name] = source.read_bytes()
+    if (root / "out/install/lib/cmake/Graphoryta").is_dir():
+        required = {"share/Graphoryta/LICENSE": (root / "LICENSE").read_bytes(), "lib/GraphorytaCore.lib": (root / ARTIFACTS["core"]).read_bytes()}
+        for subdir in ("include/graphoryta", "include/graphics"):
+            for header in sorted((root / subdir).glob("*.hpp")):
+                required[subdir + "/" + header.name] = header.read_bytes()
+        for name in ("GraphorytaConfig.cmake", "GraphorytaConfigVersion.cmake", "GraphorytaDependency.cmake", "GraphorytaTargets.cmake", "GraphorytaTargets-release.cmake"):
+            source = root / "out/install/lib/cmake/Graphoryta" / name
+            required["lib/cmake/Graphoryta/" + name] = source.read_bytes()
+        for name in ("GraphicsSDKConfig.cmake", "GraphicsSDKConfigVersion.cmake"):
+            source = root / "out/install/lib/cmake/GraphicsSDK" / name
+            required["lib/cmake/GraphicsSDK/" + name] = source.read_bytes()
+    else:
+        required = {"share/GraphicsSDK/LICENSE": (root / "LICENSE").read_bytes(), "lib/GraphicsSDKCore.lib": (root / ARTIFACTS["core"]).read_bytes()}
+        for header in sorted((root / "include/graphics").glob("*.hpp")):
+            required["include/graphics/" + header.name] = header.read_bytes()
+        for name in ("GraphicsSDKConfig.cmake", "GraphicsSDKConfigVersion.cmake", "GraphicsSDKTargets.cmake", "GraphicsSDKTargets-release.cmake"):
+            source = root / "out/install/lib/cmake/GraphicsSDK" / name
+            required["lib/cmake/GraphicsSDK/" + name] = source.read_bytes()
     with zipfile.ZipFile(package) as archive:
         for info in archive.infolist():
             path = pathlib.PurePosixPath(info.filename)
@@ -349,7 +364,7 @@ def collect(root, profile, package=None):
                     "source_url": pins[sdk].get("source_url", f"https://github.com/{pins[sdk]['repository']}/blob/{pins[sdk]['commit']}/") + name}
             elif presentation and path.is_relative_to(root / "out/install/include/graphics"):
                 files[relative.casefold()] = installed_presentation_header(root, path)
-            elif relative.casefold().startswith(("include/graphics/", "src/", "benchmarks/")) or (copies and relative.casefold()=="tests/copyatomicitytests.cpp") or (swap and relative.casefold()=="tests/swapchaintests.cpp") or (fence and relative.casefold()=="tests/fencewaittests.cpp") or (adapters and relative.casefold() in ("tests/adaptertests.cpp", "tests/consumer/adapter.cpp")) or (budget and relative.casefold() in ("tests/memorybudgettests.cpp", "tests/consumer/budget.cpp")) or (presentation and relative.casefold() in ("examples/presentation/windowed.cpp", "examples/presentation/presentationpolicy.hpp", "examples/presentation/policytests.cpp")) or (stress and relative.casefold() in ("tools/memorystress.cpp", "tools/memory_validation_probe/main.cpp", "tools/memory_validation_probe/reusableframe.hpp", "tools/memory_validation_probe/lifetime.cpp", "tools/memory_validation_probe/sdklifetime.cpp", "tools/memory_validation_probe/runtime.cpp")) or (crash and relative.casefold() in ("tools/crash_capture/capture.cpp", "tools/crash_capture/fixture.cpp")) or (profile=="benchmarks-gpu-memory" and relative.casefold() in ("tools/gpu_trace/export.cpp", "tools/gpu_trace/control.cpp")):
+            elif relative.casefold().startswith(("include/graphoryta/", "include/graphics/", "src/", "benchmarks/")) or (copies and relative.casefold()=="tests/copyatomicitytests.cpp") or (swap and relative.casefold()=="tests/swapchaintests.cpp") or (fence and relative.casefold()=="tests/fencewaittests.cpp") or (adapters and relative.casefold() in ("tests/adaptertests.cpp", "tests/consumer/adapter.cpp")) or (budget and relative.casefold() in ("tests/memorybudgettests.cpp", "tests/consumer/budget.cpp")) or (presentation and relative.casefold() in ("examples/presentation/windowed.cpp", "examples/presentation/presentationpolicy.hpp", "examples/presentation/policytests.cpp")) or (stress and relative.casefold() in ("tools/memorystress.cpp", "tools/memory_validation_probe/main.cpp", "tools/memory_validation_probe/reusableframe.hpp", "tools/memory_validation_probe/lifetime.cpp", "tools/memory_validation_probe/sdklifetime.cpp", "tools/memory_validation_probe/runtime.cpp")) or (crash and relative.casefold() in ("tools/crash_capture/capture.cpp", "tools/crash_capture/fixture.cpp")) or (profile=="benchmarks-gpu-memory" and relative.casefold() in ("tools/gpu_trace/export.cpp", "tools/gpu_trace/control.cpp")):
                 files[relative.casefold()] = {**record_file(root, path), "component": "graphicssdk"}
             elif benchmark and relative.casefold() in generated:
                 generated_inputs.append(record_file(root, path))

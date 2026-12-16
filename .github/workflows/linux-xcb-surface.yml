@@ -38,7 +38,7 @@ jobs:
         run: |
           mapfile -t icds < <(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json')
           test "${#icds[@]}" -eq 1
-          python3 tools/run_linux_xcb_surface.py --binary out/xcb-consumer-on/gfx_xcb_surface --disabled-binary out/xcb-consumer-off/gfx_xcb_surface --sdk-library out/xcb-install-on/lib/libGraphicsSDKCore.a --disabled-library out/xcb-install-off/lib/libGraphicsSDKCore.a --proxy out/xcb-consumer-on/proxy/libvulkan.so.1 --real-loader /usr/lib/x86_64-linux-gnu/libvulkan.so.1 --icd "${icds[0]}" --output out/xcb-surface-evidence
+          python3 tools/run_linux_xcb_surface.py --binary out/xcb-consumer-on/gfx_xcb_surface --disabled-binary out/xcb-consumer-off/gfx_xcb_surface --sdk-library out/xcb-install-on/lib/libGraphorytaCore.a --disabled-library out/xcb-install-off/lib/libGraphorytaCore.a --proxy out/xcb-consumer-on/proxy/libvulkan.so.1 --real-loader /usr/lib/x86_64-linux-gnu/libvulkan.so.1 --icd "${icds[0]}" --output out/xcb-surface-evidence
       - name: Preserve actual compiler, dynamic dependency and notice inputs
         if: always()
         shell: bash
@@ -49,7 +49,7 @@ jobs:
             cp "out/xcb-sdk-$policy/CMakeCache.txt" "out/xcb-surface-evidence/setup/cache-$policy.txt"
             ninja -C "out/xcb-sdk-$policy" -t deps > "out/xcb-surface-evidence/setup/deps-$policy.txt"
             ninja -C "out/xcb-consumer-$policy" -t commands > "out/xcb-surface-evidence/setup/consumer-commands-$policy.txt"
-            nm -u "out/xcb-install-$policy/lib/libGraphicsSDKCore.a" > "out/xcb-surface-evidence/setup/undefined-$policy.txt"
+            nm -u "out/xcb-install-$policy/lib/libGraphorytaCore.a" > "out/xcb-surface-evidence/setup/undefined-$policy.txt"
             ! grep -E '\bU xcb_' "out/xcb-surface-evidence/setup/undefined-$policy.txt"
             cp "out/xcb-install-$policy/lib/cmake/GraphicsSDK/GraphicsSDKTargets.cmake" "out/xcb-surface-evidence/setup/export-$policy.txt"
             ! grep -i xcb "out/xcb-surface-evidence/setup/export-$policy.txt"

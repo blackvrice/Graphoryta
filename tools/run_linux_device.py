@@ -64,7 +64,7 @@ def main():
     fingerprint=sdk_fingerprint(ROOT)
     packages=run('packages',['dpkg-query','-W','-f=${Package} ${Version}\n','libvulkan1','mesa-vulkan-drivers','vulkan-tools'])
     run('vulkaninfo',['vulkaninfo','--summary'])
-    run('configure-sdk',['cmake','--preset','linux-vulkan','-DCMAKE_CXX_COMPILER=g++-14','-DGFX_BUILD_TESTS=OFF','-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'])
+    run('configure-sdk',['cmake','--preset','linux-vulkan','-DCMAKE_CXX_COMPILER=g++-14','-DGRAPHORYTA_BUILD_TESTS=OFF','-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'])
     run('build-sdk',['cmake','--build','--preset','linux-vulkan','--verbose'])
     run('install-sdk',['cmake','--install','out/linux-vulkan'])
     run('configure-probe',['cmake','-S','tests/linux_vulkan_device','-B',str(probe_build),'-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DCMAKE_CXX_COMPILER=g++-14','-DCMAKE_PREFIX_PATH='+str(ROOT/'out/linux-vulkan-install'),'-DGFX_VULKAN_HEADERS='+str(headers)])
@@ -93,8 +93,8 @@ def main():
     run('extra-argument',[str(executable),'selection','extra'],1)
     modules=sorted(set(runs[0]['result']['runtime_modules']+[runs[0]['result']['loader_path']]))
     libraries=[record(pathlib.Path(p),True) for p in modules]
-    library=ROOT/'out/linux-vulkan/libGraphicsSDKCore.a'
-    installed=ROOT/'out/linux-vulkan-install/lib/libGraphicsSDKCore.a'
+    library=ROOT/'out/linux-vulkan/libGraphorytaCore.a'
+    installed=ROOT/'out/linux-vulkan-install/lib/libGraphorytaCore.a'
     require(library.read_bytes()==installed.read_bytes(),'Installed SDK differs from built library')
     for path,label in ((ROOT/'out/linux-vulkan/CMakeCache.txt','sdk-cache.txt'),(ROOT/'out/linux-vulkan/compile_commands.json','sdk-compile-commands.json')):
         shutil.copyfile(path,output/label)

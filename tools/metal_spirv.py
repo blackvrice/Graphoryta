@@ -179,8 +179,8 @@ def run(out, work, cross, validator, invoke, jobs, measure=False):
     sysroot = invoke('sysroot', *xcrun, '--show-sdk-path').strip()
     flags = ('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', f'-DCMAKE_OSX_ARCHITECTURES={architecture}',
              f'-DCMAKE_OSX_SYSROOT={sysroot}', f'-DCMAKE_CXX_COMPILER={clang}')
-    invoke('sdk-configure', 'cmake', '-S', ROOT, '-B', sdk, *flags, '-DGFX_ENABLE_METAL=ON',
-           '-DGFX_BUILD_TESTS=OFF', '-DGFX_BUILD_EXAMPLES=OFF')
+    invoke('sdk-configure', 'cmake', '-S', ROOT, '-B', sdk, *flags, '-DGRAPHORYTA_ENABLE_METAL=ON',
+           '-DGRAPHORYTA_BUILD_TESTS=OFF', '-DGRAPHORYTA_BUILD_EXAMPLES=OFF')
     invoke('sdk-build', 'cmake', '--build', sdk, '--parallel', jobs)
     invoke('sdk-install', 'cmake', '--install', sdk, '--prefix', package)
     invoke('consumer-configure', 'cmake', '-S', source, '-B', build, *flags, f'-DPACKAGE_ROOT={package}')

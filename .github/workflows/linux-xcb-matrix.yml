@@ -54,7 +54,7 @@ jobs:
             layer=$(python3 -c 'import json;from pathlib import Path;r=json.load(open("out/linux-xcb-validation-evidence/runtime/receipt.json"));print(Path(r["layer_manifest"]["path"]).parent)')
             flags+=(--validation-dir "$layer")
           fi
-          python3 tools/run_linux_xcb_campaign.py --consumer-root out/wsi-consumers --sdk-library out/wsi-install/lib/libGraphicsSDKCore.a --icd "${icds[0]}" --output out/wsi-evidence "${flags[@]}"
+          python3 tools/run_linux_xcb_campaign.py --consumer-root out/wsi-consumers --sdk-library out/wsi-install/lib/libGraphorytaCore.a --icd "${icds[0]}" --output out/wsi-evidence "${flags[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -96,6 +96,36 @@ class LinuxPackageAuditTests(unittest.TestCase):
         with zipfile.ZipFile(destination) as archive:
             self.assertEqual(len(archive.namelist()), 8)
 
+    def test_graphoryta_payload_with_legacy_compat(self):
+        legacy_header = self.root / 'src_legacy/Graphics.hpp'
+        legacy_header.parent.mkdir()
+        legacy_header.write_bytes(b'legacy-forward')
+        new_header = self.root / 'src_new/graphoryta.hpp'
+        new_header.parent.mkdir()
+        new_header.write_bytes(b'canonical-public')
+        prefix = self.root / 'graphoryta-prefix'
+        files = {
+            'include/graphics/Graphics.hpp': b'legacy-forward',
+            'include/graphoryta/graphoryta.hpp': b'canonical-public',
+            'lib/libGraphorytaCore.a': b'archive',
+            'share/Graphoryta/LICENSE': b'MIT',
+            'share/Graphoryta/THIRD_PARTY_NOTICES.txt': b'notice',
+        }
+        files.update({'lib/cmake/Graphoryta/' + n: b'config' for n in (
+            'GraphorytaTargets.cmake', 'GraphorytaTargets-release.cmake',
+            'GraphorytaConfig.cmake', 'GraphorytaConfigVersion.cmake', 'GraphorytaDependency.cmake')})
+        files.update({'lib/cmake/GraphicsSDK/' + n: b'compat' for n in (
+            'GraphicsSDKConfig.cmake', 'GraphicsSDKConfigVersion.cmake')})
+        for name, data in files.items():
+            path = prefix / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        rows = audit.payload(
+            prefix, [legacy_header], 'notice', audit.sha(prefix / 'lib/libGraphorytaCore.a'),
+            graphoryta_headers=[new_header],
+        )
+        self.assertEqual(len(rows), len(files))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -98,8 +98,8 @@ def main():
                 text=run(label,[str(exe),*args],1)
                 error=(output/(label+'.stderr')).read_text()
                 require(('VK_LAYER_KHRONOS_validation is not installed' in error and 'PASS ' not in text) if suffix=='missing-layer' else ('Usage:' in error and not text.strip()),'Negative control differs')
-    library=ROOT/'out/linux-vulkan/libGraphicsSDKCore.a'
-    installed=ROOT/'out/linux-vulkan-install/lib/libGraphicsSDKCore.a'
+    library=ROOT/'out/linux-vulkan/libGraphorytaCore.a'
+    installed=ROOT/'out/linux-vulkan-install/lib/libGraphorytaCore.a'
     require(library.read_bytes()==installed.read_bytes(),'Installed SDK library differs')
     for path,label in ((ROOT/'out/linux-vulkan/CMakeCache.txt','sdk-cache.txt'),(ROOT/'out/linux-vulkan/compile_commands.json','sdk-compile-commands.json')):shutil.copyfile(path,output/label)
     require(sdk_fingerprint(ROOT)==fingerprint,'SDK changed during execution')

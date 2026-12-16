@@ -58,18 +58,32 @@ def notice(root, vendor_paths, apache):
     return '\n\n'.join(sections) + '\n'
 
 
-def payload(prefix, headers, expected_notice, library_sha):
-    expected = {'lib/libGraphicsSDKCore.a', 'share/GraphicsSDK/LICENSE', 'share/GraphicsSDK/THIRD_PARTY_NOTICES.txt'}
-    expected |= {'include/graphics/' + p.name for p in headers}
-    expected |= {'lib/cmake/GraphicsSDK/' + n for n in ('GraphicsSDKTargets.cmake', 'GraphicsSDKTargets-release.cmake', 'GraphicsSDKConfig.cmake', 'GraphicsSDKConfigVersion.cmake')}
+def payload(prefix, headers, expected_notice, library_sha, graphoryta_headers=None):
+    if graphoryta_headers is not None:
+        library_rel = 'lib/libGraphorytaCore.a'
+        notice_rel = 'share/Graphoryta/THIRD_PARTY_NOTICES.txt'
+        expected = {library_rel, 'share/Graphoryta/LICENSE', notice_rel}
+        expected |= {'include/graphics/' + p.name for p in headers}
+        expected |= {'include/graphoryta/' + p.name for p in graphoryta_headers}
+        expected |= {'lib/cmake/Graphoryta/' + n for n in ('GraphorytaTargets.cmake', 'GraphorytaTargets-release.cmake', 'GraphorytaConfig.cmake', 'GraphorytaConfigVersion.cmake', 'GraphorytaDependency.cmake')}
+        expected |= {'lib/cmake/GraphicsSDK/' + n for n in ('GraphicsSDKConfig.cmake', 'GraphicsSDKConfigVersion.cmake')}
+    else:
+        library_rel = 'lib/libGraphicsSDKCore.a'
+        notice_rel = 'share/GraphicsSDK/THIRD_PARTY_NOTICES.txt'
+        expected = {library_rel, 'share/GraphicsSDK/LICENSE', notice_rel}
+        expected |= {'include/graphics/' + p.name for p in headers}
+        expected |= {'lib/cmake/GraphicsSDK/' + n for n in ('GraphicsSDKTargets.cmake', 'GraphicsSDKTargets-release.cmake', 'GraphicsSDKConfig.cmake', 'GraphicsSDKConfigVersion.cmake')}
     entries = list(prefix.rglob('*'))
     require(not any(p.is_symlink() for p in entries), 'Payload symlink rejected')
     actual = {p.relative_to(prefix).as_posix() for p in entries if p.is_file()}
     require(actual == expected, 'Payload file allowlist differs: ' + str(actual ^ expected))
-    require(sha(prefix / 'lib/libGraphicsSDKCore.a') == library_sha, 'Installed archive changed')
+    require(sha(prefix / library_rel) == library_sha, 'Installed archive changed')
     for header in headers:
         require(sha(prefix / 'include/graphics' / header.name) == sha(header), 'Installed header changed')
-    require((prefix / 'share/GraphicsSDK/THIRD_PARTY_NOTICES.txt').read_bytes() == expected_notice.encode(), 'Missing or changed third-party notice')
+    if graphoryta_headers is not None:
+        for header in graphoryta_headers:
+            require(sha(prefix / 'include/graphoryta' / header.name) == sha(header), 'Installed Graphoryta header changed')
+    require((prefix / notice_rel).read_bytes() == expected_notice.encode(), 'Missing or changed third-party notice')
     return [dict(path=p, bytes=(prefix / p).stat().st_size, sha256=sha(prefix / p)) for p in sorted(actual)]
 
 

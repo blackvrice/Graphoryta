@@ -59,14 +59,14 @@ void expectError(const gfx::Result<T>& r, gfx::ErrorCode expected, const std::st
 }
 
 void runCpuContracts(Totals& t) {
-    // 1. Public version macros check (Graphoryta 0.3.0 + legacy GFX_* alias parity).
-    check(GRAPHORYTA_VERSION_MAJOR == 0 && GRAPHORYTA_VERSION_MINOR == 3 && GRAPHORYTA_VERSION_PATCH == 0,
-          "GRAPHORYTA_VERSION_* macros must match 0.3.0", t);
+    // 1. Public version macros check (Graphoryta 0.3.1 + legacy GFX_* alias parity).
+    check(GRAPHORYTA_VERSION_MAJOR == 0 && GRAPHORYTA_VERSION_MINOR == 3 && GRAPHORYTA_VERSION_PATCH == 1,
+          "GRAPHORYTA_VERSION_* macros must match 0.3.1", t);
     check(GFX_VERSION_MAJOR == GRAPHORYTA_VERSION_MAJOR &&
           GFX_VERSION_MINOR == GRAPHORYTA_VERSION_MINOR &&
           GFX_VERSION_PATCH == GRAPHORYTA_VERSION_PATCH,
           "Legacy GFX_VERSION_* macros must match GRAPHORYTA_VERSION_*", t);
-    check(std::string_view(GRAPHORYTA_API_FREEZE_STAGE) == "0.3.0-parallel-graphics" &&
+    check(std::string_view(GRAPHORYTA_API_FREEZE_STAGE) == "0.3.1-parallel-graphics" &&
           std::string_view(GFX_API_FREEZE_STAGE) == GRAPHORYTA_API_FREEZE_STAGE,
           "GRAPHORYTA_API_FREEZE_STAGE / GFX_API_FREEZE_STAGE mismatch", t);
 

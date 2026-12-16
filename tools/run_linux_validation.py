@@ -88,7 +88,7 @@ def main():
     controls=re.findall(r'PASS assertions=(\d+) adapters=(\d+) native_core_errors=(\d+) native_sync_hazards=(\d+) sync_disabled_controls=(\d+) synthetic_errors=(\d+) invalid_GPU_submissions=(\d+)',out)
     require(len(controls)==1 and tuple(map(int,controls[0][1:]))==(1,32,1,1,1025,0),'Native/sync/counter controls differ')
     require(len(re.findall(r'loaded_layer=',out))==3 and len(loaded(out+'\n'+err))==1,'Native controls did not observe all layer instances')
-    require((build/'libGraphicsSDKCore.a').read_bytes()==(install/'lib/libGraphicsSDKCore.a').read_bytes(),'Installed SDK library differs')
+    require((build/'libGraphorytaCore.a').read_bytes()==(install/'lib/libGraphorytaCore.a').read_bytes(),'Installed SDK library differs')
     for row in (runtime['layer_library'],runtime['layer_manifest']):require(record(ROOT/row['path'])==row,'Runtime changed during execution')
     require(sdk_fingerprint(ROOT)==fp,'SDK changed during execution')
     (output/'sdk-cache.txt').write_bytes((build/'CMakeCache.txt').read_bytes());(output/'sdk-compile-commands.json').write_bytes((build/'compile_commands.json').read_bytes())
@@ -98,7 +98,7 @@ def main():
     receipt=dict(schema_version=1,task='P3-LNX-11',source_commit=commit,native_SDK_source_fingerprint=fp,github_run_id=os.environ.get('GITHUB_RUN_ID'),platform=dict(os_release=platform.freedesktop_os_release(),kernel=platform.release(),machine=platform.machine()),environment=overrides,
         runtime_receipt=record(runtime_path),identity=identity,results=results,controls=dict(zip(('assertions','adapters','native_core_errors','native_sync_hazards','sync_disabled_controls','synthetic_errors','invalid_GPU_submissions'),map(int,controls[0]))),
         required_layer_execution_accepted=True,hardware_GPU_accepted=False,WSI_accepted=False,GPU_assisted_accepted=False,long_memory_accepted=False,
-        SDK_library=record(build/'libGraphicsSDKCore.a'),installed_library=record(install/'lib/libGraphicsSDKCore.a'),settings=record(settings/'vk_layer_settings.txt'),runner=record(pathlib.Path(__file__).resolve()),inputs=[record(ROOT/p) for p in sorted(set(input_paths))],diagnostics=[record(p) for p in sorted(output.rglob('*')) if p.is_file()])
+        SDK_library=record(build/'libGraphorytaCore.a'),installed_library=record(install/'lib/libGraphorytaCore.a'),settings=record(settings/'vk_layer_settings.txt'),runner=record(pathlib.Path(__file__).resolve()),inputs=[record(ROOT/p) for p in sorted(set(input_paths))],diagnostics=[record(p) for p in sorted(output.rglob('*')) if p.is_file()])
     (output/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
     print('GFX_LINUX_VALIDATION_RECEIPT='+json.dumps(receipt,separators=(',',':')),flush=True)
 

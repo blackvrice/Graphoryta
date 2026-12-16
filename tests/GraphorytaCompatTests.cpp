@@ -10,14 +10,14 @@ int main() {
     try {
         // 1. Canonical Graphoryta version/ABI macros and legacy GFX_* aliases.
         static_assert(GRAPHORYTA_VERSION_MAJOR == 0);
-        static_assert(GRAPHORYTA_VERSION_MINOR == 2);
+        static_assert(GRAPHORYTA_VERSION_MINOR == 3);
         static_assert(GRAPHORYTA_VERSION_PATCH == 0);
-        static_assert(GRAPHORYTA_ABI_VERSION == 2);
+        static_assert(GRAPHORYTA_ABI_VERSION == 3);
         static_assert(GFX_VERSION_MAJOR == GRAPHORYTA_VERSION_MAJOR);
         static_assert(GFX_VERSION_MINOR == GRAPHORYTA_VERSION_MINOR);
         static_assert(GFX_VERSION_PATCH == GRAPHORYTA_VERSION_PATCH);
 
-        if (graphoryta::version != "0.2.0") {
+        if (graphoryta::version != "0.3.0") {
             throw std::runtime_error("graphoryta::version mismatch");
         }
         if (gfx::version != graphoryta::version) {

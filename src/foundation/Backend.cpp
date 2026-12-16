@@ -13,6 +13,7 @@
 #include <list>
 #include <queue>
 #include <sstream>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -1826,7 +1827,7 @@ struct RenderGraph::Impl {
                 return std::unexpected(Error{ErrorCode::InvalidArgument, "Invalid RenderGraph resource handle"});
             }
             const std::uint32_t resIdx = handle.id - 1u;
-            if (std::ranges::find(allowedResources, resIdx) == allowedResources.end()) {
+            if (!std::ranges::binary_search(allowedResources, resIdx)) {
                 return std::unexpected(Error{ErrorCode::InvalidArgument,
                     "Resource was not declared in this pass's reads or writes"});
             }
@@ -1936,7 +1937,7 @@ struct RenderGraph::Impl {
         return {};
     }
 
-    Result<CommandList*> acquireBatchCommandList(Device& device, QueueType queue, std::size_t slotIndex) {
+    Result<std::pair<CommandPool*, CommandList*>> acquireBatchCommandPair(Device& device, QueueType queue, std::size_t slotIndex) {
         const std::size_t qi = static_cast<std::size_t>(queue);
         auto& qPool = execCache.queues[qi];
         while (qPool.pools.size() <= slotIndex) {
@@ -1950,7 +1951,13 @@ struct RenderGraph::Impl {
         if (auto ok = qPool.pools[slotIndex]->reset(); !ok) {
             return std::unexpected(ok.error());
         }
-        return qPool.lists[slotIndex].get();
+        return std::pair<CommandPool*, CommandList*>{qPool.pools[slotIndex].get(), qPool.lists[slotIndex].get()};
+    }
+
+    Result<CommandList*> acquireBatchCommandList(Device& device, QueueType queue, std::size_t slotIndex) {
+        auto pair = acquireBatchCommandPair(device, queue, slotIndex);
+        if (!pair) return std::unexpected(pair.error());
+        return pair->second;
     }
 };
 
@@ -2136,6 +2143,7 @@ Result<std::uint32_t> RenderGraph::addPass(RGPassDesc desc) {
 }
 
 Result<RGCompileStats> RenderGraph::compile() {
+    const auto compileStart = std::chrono::steady_clock::now();
     impl->invalidateCompiled();
 
     const std::uint32_t passCount = static_cast<std::uint32_t>(impl->passes.size());
@@ -2506,6 +2514,7 @@ Result<RGCompileStats> RenderGraph::compile() {
                     pp.execOrder, pp.passIndex, lu.resIdx, batch.queue, lu.state, lu.isWrite
                 });
             }
+            std::ranges::sort(pp.declaredResources);
         }
     }
 
@@ -2612,6 +2621,8 @@ Result<RGCompileStats> RenderGraph::compile() {
         }
     }
 
+    const double compileMs = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - compileStart).count();
     impl->stats = RGCompileStats{
         passCount,
         static_cast<std::uint32_t>(execPasses.size()),
@@ -2624,7 +2635,8 @@ Result<RGCompileStats> RenderGraph::compile() {
         insertedBarriers,
         insertedUavBarriers,
         static_cast<std::uint32_t>(impl->batches.size()),
-        static_cast<std::uint32_t>(impl->syncEdges.size())
+        static_cast<std::uint32_t>(impl->syncEdges.size()),
+        compileMs
     };
     impl->compiled = true;
     return impl->stats;
@@ -2840,6 +2852,300 @@ Result<void> RenderGraph::execute(Device& device, TransientResourcePool* transie
     }
 
     return {};
+}
+
+Result<RGExecuteStats> RenderGraph::executeParallel(
+    Device& device,
+    std::uint32_t maxWorkers,
+    TransientResourcePool* transientPool) {
+    if (!impl->compiled) {
+        return std::unexpected(Error{ErrorCode::InvalidState, "RenderGraph must be compiled before executeParallel"});
+    }
+    if (auto status = device.checkStatus(); !status) {
+        impl->execCache.clear();
+        return std::unexpected(status.error());
+    }
+    RGExecuteStats execStats{};
+    const std::size_t batchCount = impl->batches.size();
+    execStats.batchesRecorded = static_cast<std::uint32_t>(batchCount);
+    if (batchCount == 0u) {
+        return execStats;
+    }
+
+    const bool multiBatch = (batchCount > 1u);
+    if (auto ok = impl->ensureExecCache(device, multiBatch, batchCount); !ok) {
+        return std::unexpected(ok.error());
+    }
+
+    const std::size_t slotCount = impl->slots.size();
+    std::vector<BufferPtr> slotBuffers(slotCount);
+    std::vector<TexturePtr> slotTextures(slotCount);
+    std::vector<std::uint32_t> pooledTransientSlots;
+    pooledTransientSlots.reserve(slotCount);
+
+    for (std::size_t s = 0; s < slotCount; ++s) {
+        const auto& slot = impl->slots[s];
+        if (slot.imported) {
+            const auto& res = impl->resources[slot.importedResourceIndex];
+            if (slot.kind == Impl::ResourceKind::Buffer) slotBuffers[s] = res.importedBuffer;
+            else slotTextures[s] = res.importedTexture;
+        } else {
+            if (slot.kind == Impl::ResourceKind::Buffer) {
+                auto buf = transientPool
+                    ? transientPool->acquireBuffer(slot.bufferDesc)
+                    : device.createBuffer(slot.bufferDesc);
+                if (!buf) return std::unexpected(buf.error());
+                slotBuffers[s] = std::move(*buf);
+            } else {
+                auto tex = transientPool
+                    ? transientPool->acquireTexture(slot.textureDesc)
+                    : device.createTexture(slot.textureDesc);
+                if (!tex) return std::unexpected(tex.error());
+                slotTextures[s] = std::move(*tex);
+            }
+            if (transientPool) pooledTransientSlots.push_back(static_cast<std::uint32_t>(s));
+        }
+    }
+
+    struct BatchTarget {
+        CommandQueue* queue{};
+        CommandPool* pool{};
+        CommandList* cmd{};
+        bool profiled{};
+    };
+    std::vector<BatchTarget> targets(batchCount);
+    std::array<std::size_t, 3> queueBatchOrdinal{0, 0, 0};
+    for (std::size_t b = 0; b < batchCount; ++b) {
+        const auto& batch = impl->batches[b];
+        auto q = device.queue(batch.queue);
+        if (!q) return std::unexpected(q.error());
+        const std::size_t qi = static_cast<std::size_t>(batch.queue);
+        auto pair = impl->acquireBatchCommandPair(device, batch.queue, queueBatchOrdinal[qi]++);
+        if (!pair) return std::unexpected(pair.error());
+        targets[b] = BatchTarget{*q, pair->first, pair->second, false};
+    }
+
+    const bool profileGpuPasses = device.isProfilingEnabled() && device.caps().timestampQueries;
+
+    auto emitBarriers = [&](CommandList& cmd, const std::vector<Impl::PlannedBarrier>& list) -> Result<void> {
+        for (const auto& b : list) {
+            const auto& slot = impl->slots[b.physicalSlot];
+            if (b.isUavBarrier) {
+                if (slot.kind == Impl::ResourceKind::Buffer) {
+                    if (auto ok = cmd.uavBarrier(slotBuffers[b.physicalSlot]); !ok) return ok;
+                } else {
+                    if (auto ok = cmd.uavBarrier(slotTextures[b.physicalSlot]); !ok) return ok;
+                }
+            } else {
+                if (slot.kind == Impl::ResourceKind::Buffer) {
+                    if (auto ok = cmd.transition(slotBuffers[b.physicalSlot], b.after); !ok) return ok;
+                } else {
+                    if (auto ok = cmd.transition(slotTextures[b.physicalSlot], b.after); !ok) return ok;
+                }
+            }
+        }
+        return {};
+    };
+
+    auto recordBatch = [&](std::size_t b) -> Result<void> {
+        const auto& batch = impl->batches[b];
+        CommandList& cmd = *targets[b].cmd;
+        if (auto ok = cmd.begin(); !ok) return ok;
+        const bool scopeBatch = profileGpuPasses && batch.queue != QueueType::Copy;
+        std::uint32_t scopedPassesInBatch = 0;
+        for (const auto& pp : batch.passes) {
+            if (auto ok = emitBarriers(cmd, pp.preBarriers); !ok) return ok;
+            bool openedScope = false;
+            if (scopeBatch && scopedPassesInBatch < kMaxTimestampScopesPerCommandList) {
+                if (auto ok = cmd.beginTimestampScope(impl->passes[pp.passIndex].desc.name); ok) {
+                    openedScope = true;
+                    ++scopedPassesInBatch;
+                }
+            }
+            Impl::PassResourceResolver resolver(impl->resources, slotBuffers, slotTextures, pp.declaredResources);
+            if (auto ok = impl->passes[pp.passIndex].desc.execute(cmd, resolver); !ok) return ok;
+            if (openedScope) {
+                if (auto ok = cmd.endTimestampScope(); !ok) return ok;
+            }
+            if (auto ok = emitBarriers(cmd, pp.postBarriers); !ok) return ok;
+        }
+        if (scopedPassesInBatch > 0) {
+            if (auto ok = cmd.resolveTimestampScopes(); !ok) return ok;
+            targets[b].profiled = true;
+        }
+        return cmd.end();
+    };
+
+    const std::uint32_t hwThreads = std::max(1u, std::thread::hardware_concurrency());
+    const std::uint32_t desiredWorkers = (maxWorkers == 0u) ? hwThreads : maxWorkers;
+
+    // Partition batches into dependency/resource-disjoint waves so parallel recording never
+    // races with backend shadow-state version tracking across dependent submissions.
+    std::vector<std::uint32_t> batchWave(batchCount, 0u);
+    std::vector<std::int32_t> slotLastBatch(slotCount, -1);
+    std::uint32_t maxWave = 0u;
+    for (std::size_t b = 0; b < batchCount; ++b) {
+        std::uint32_t w = 0u;
+        const auto& batch = impl->batches[b];
+        for (const auto& bw : batch.waits) {
+            w = std::max(w, batchWave[bw.producerBatch] + 1u);
+        }
+        std::vector<std::uint32_t> touchedSlots;
+        for (const auto& pp : batch.passes) {
+            for (const std::uint32_t resIdx : pp.declaredResources) {
+                const std::uint32_t s = impl->resources[resIdx].physicalSlot;
+                touchedSlots.push_back(s);
+                if (slotLastBatch[s] >= 0 && static_cast<std::size_t>(slotLastBatch[s]) < b) {
+                    w = std::max(w, batchWave[static_cast<std::size_t>(slotLastBatch[s])] + 1u);
+                }
+            }
+        }
+        batchWave[b] = w;
+        maxWave = std::max(maxWave, w);
+        for (const std::uint32_t s : touchedSlots) {
+            slotLastBatch[s] = static_cast<std::int32_t>(b);
+        }
+    }
+
+    std::vector<std::vector<std::size_t>> waves(static_cast<std::size_t>(maxWave) + 1u);
+    for (std::size_t b = 0; b < batchCount; ++b) {
+        waves[batchWave[b]].push_back(b);
+    }
+
+    std::array<std::uint64_t, 3> hostSignaled{};
+    std::vector<std::uint64_t> batchSyncValue(batchCount, 0);
+    auto waitSubmittedOnError = [&]() {
+        if (multiBatch) {
+            for (std::size_t qi = 0; qi < 3; ++qi) {
+                if (hostSignaled[qi] > 0 && impl->execCache.hostTimelines[qi]) {
+                    (void)impl->execCache.hostTimelines[qi]->wait(hostSignaled[qi], std::chrono::seconds(10));
+                }
+            }
+        }
+    };
+
+    Fence singleFence{};
+    for (const auto& waveBatches : waves) {
+        if (waveBatches.empty()) continue;
+        const std::uint32_t waveWorkers = std::min<std::uint32_t>(
+            static_cast<std::uint32_t>(waveBatches.size()),
+            std::max(1u, desiredWorkers));
+
+        const auto recStart = std::chrono::steady_clock::now();
+        std::vector<Result<void>> waveResults(waveBatches.size());
+        if (waveWorkers >= 2u) {
+            execStats.parallelRecordingUsed = true;
+            execStats.workerThreadsUsed = std::max(execStats.workerThreadsUsed, waveWorkers);
+            std::vector<std::thread> threads;
+            threads.reserve(waveWorkers);
+            for (std::uint32_t w = 0; w < waveWorkers; ++w) {
+                threads.emplace_back([&, w]() {
+                    for (std::size_t i = w; i < waveBatches.size(); i += waveWorkers) {
+                        const std::size_t b = waveBatches[i];
+                        if (auto bindOk = targets[b].pool->bindRecordingThread(); !bindOk) {
+                            waveResults[i] = std::unexpected(bindOk.error());
+                            continue;
+                        }
+                        waveResults[i] = recordBatch(b);
+                    }
+                });
+            }
+            for (auto& t : threads) t.join();
+            for (const std::size_t b : waveBatches) {
+                (void)targets[b].pool->bindRecordingThread();
+            }
+        } else {
+            for (std::size_t i = 0; i < waveBatches.size(); ++i) {
+                waveResults[i] = recordBatch(waveBatches[i]);
+                if (!waveResults[i]) break;
+            }
+        }
+        execStats.recordingMilliseconds += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - recStart).count();
+
+        for (const auto& res : waveResults) {
+            if (!res) {
+                waitSubmittedOnError();
+                return std::unexpected(res.error());
+            }
+        }
+
+        const auto subStart = std::chrono::steady_clock::now();
+        for (const std::size_t b : waveBatches) {
+            const auto& batch = impl->batches[b];
+            const std::size_t qi = static_cast<std::size_t>(batch.queue);
+            CommandQueue* q = targets[b].queue;
+            CommandList& cmd = *targets[b].cmd;
+            if (!multiBatch) {
+                auto fence = q->submit(cmd);
+                if (!fence) return std::unexpected(fence.error());
+                singleFence = *fence;
+            } else {
+                std::vector<TimelineWait> waits;
+                waits.reserve(batch.waits.size());
+                for (const auto& bw : batch.waits) {
+                    waits.push_back(TimelineWait{
+                        impl->execCache.syncTimelines[bw.producerBatch],
+                        batchSyncValue[bw.producerBatch]
+                    });
+                }
+                std::vector<TimelineSignal> signals;
+                if (batch.hasCrossQueueConsumers) {
+                    const std::uint64_t val = ++impl->execCache.syncCursors[batch.index];
+                    batchSyncValue[batch.index] = val;
+                    signals.push_back(TimelineSignal{impl->execCache.syncTimelines[batch.index], val});
+                }
+                if (batch.isLastOnQueue) {
+                    const std::uint64_t val = ++impl->execCache.hostCursors[qi];
+                    hostSignaled[qi] = val;
+                    signals.push_back(TimelineSignal{impl->execCache.hostTimelines[qi], val});
+                }
+                CommandList* lists[]{&cmd};
+                SubmitDesc submitDesc{lists, waits, signals};
+                if (auto ok = q->submit(submitDesc); !ok) {
+                    waitSubmittedOnError();
+                    return std::unexpected(ok.error());
+                }
+            }
+        }
+        execStats.submissionMilliseconds += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - subStart).count();
+    }
+
+    const auto waitStart = std::chrono::steady_clock::now();
+    if (!multiBatch) {
+        if (auto ok = targets[0].queue->wait(singleFence); !ok) return std::unexpected(ok.error());
+    } else {
+        for (std::size_t qi = 0; qi < 3; ++qi) {
+            if (hostSignaled[qi] > 0) {
+                if (auto ok = impl->execCache.hostTimelines[qi]->wait(hostSignaled[qi], std::chrono::seconds(30)); !ok) {
+                    return std::unexpected(ok.error());
+                }
+            }
+        }
+    }
+    execStats.waitMilliseconds = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - waitStart).count();
+
+    for (const auto& target : targets) {
+        if (target.profiled) (void)target.cmd->timestampScopes();
+    }
+
+    if (transientPool) {
+        for (const std::uint32_t s : pooledTransientSlots) {
+            if (impl->slots[s].kind == Impl::ResourceKind::Buffer) {
+                if (auto ok = transientPool->recycle(std::move(slotBuffers[s]), Fence{}); !ok) {
+                    return std::unexpected(ok.error());
+                }
+            } else {
+                if (auto ok = transientPool->recycle(std::move(slotTextures[s]), Fence{}); !ok) {
+                    return std::unexpected(ok.error());
+                }
+            }
+        }
+    }
+
+    return execStats;
 }
 
 void RenderGraph::reset() {

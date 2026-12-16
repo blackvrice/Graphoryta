@@ -68,6 +68,16 @@ struct RGCompileStats {
     std::uint32_t insertedUavBarriers{};
     std::uint32_t queueBatches{};
     std::uint32_t crossQueueSyncs{};
+    double compileMilliseconds{};
+};
+
+struct RGExecuteStats {
+    std::uint32_t batchesRecorded{};
+    std::uint32_t workerThreadsUsed{1};
+    bool parallelRecordingUsed{};
+    double recordingMilliseconds{};
+    double submissionMilliseconds{};
+    double waitMilliseconds{};
 };
 
 class Device {
@@ -230,6 +240,14 @@ public:
     // Executes the compiled graph on the device's Graphics/Compute/Copy queues.
     // When transientPool is non-null, physical transient slots are acquired from and recycled back to it.
     [[nodiscard]] Result<void> execute(Device& device, TransientResourcePool* transientPool = nullptr);
+
+    // Executes the compiled graph using parallel worker threads to record independent queue batches
+    // via CommandPool::bindRecordingThread() when >= 2 batches exist and maxWorkers != 1.
+    // Automatically falls back to sequential recording for single-batch graphs to avoid thread overhead.
+    [[nodiscard]] Result<RGExecuteStats> executeParallel(
+        Device& device,
+        std::uint32_t maxWorkers = 0,
+        TransientResourcePool* transientPool = nullptr);
 
     // Clears declared passes and resources for the next frame while preserving cached command pools.
     void reset();

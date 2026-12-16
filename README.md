@@ -1,14 +1,16 @@
-# GraphicsSDK
+# Graphoryta (formerly GraphicsSDK)
 
-Independent C++23 graphics SDK, namespace `gfx`, CMake target `GraphicsSDK::Core`.
+Independent C++23 cross-platform high-performance graphics SDK, namespace `graphoryta` (legacy alias `gfx`), CMake target `Graphoryta::Core` (legacy compatibility target `GraphicsSDK::Core`).
 For AI-assisted development, start with [repository instructions](AGENTS.md),
+[source map](docs/SOURCE_MAP.md),
+[migration guide](docs/RENAMING_MIGRATION.md),
 [the development handoff](docs/AI_HANDOFF.md), and [the AI work log](docs/AI_WORK_LOG.md).
 
 ## 현재 개발 상태 요약
 
 | 항목 | 확인 내용 |
 | --- | --- |
-| 현재 버전 | `0.0.1` (개발 스냅샷 · `v0.0.2` 확장 슬라이스 진행 중) |
+| 현재 버전 | **`0.3.0`** (Graphoryta `v0.1.0` 마이그레이션 → `v0.2.0` GPU 리소스·캐시 최적화 → `v0.3.0` Wave 기반 병렬 RenderGraph 완료 · `CHANGELOG.md` 참조) |
 | 현재 Phase | **Phase 3 (Vulkan)** 활성 · Phase 8~12 범용 SDK 확장 병행 ([전체 대시보드](docs/DEVELOPMENT_DASHBOARD.md)) |
 | 완료 기능 | D3D12/Vulkan/Metal 코어 RHI, 버퍼·2D 텍스처 전송, **오프셋 버퍼 복사·부분 2D/3D 서브리소스 텍스처 복사·GPU 한도/포맷 조회·`TextureView`(SRV/RTV/DSV/UAV)·1D/3D/2DArray/Cubemap/Mipmap(`TextureDimension`)·MSAA(2x/4x/8x)·`resolveTexture`·블록 압축 텍스처(BC1~BC7/ETC2/EAC/ASTC 14종)·공개 `UploadRing`/Readback·Transient Resource Pool·`MemoryHeap` Fragmentation/Residency/Resource Aliasing/Sparse 2D 조회·동적 `setViewport`·명시적 `CommandPool`·병렬 명령 기록/일괄 제출·Graphics/Compute/Copy 다중 큐/Timeline Fence·영속 Shader/Pipeline Cache(`VkPipelineCache`/D3D12 `CachedPSO`·`GFXPC001` 체크섬/지문 무효화/손상 복구·`ShaderVariantCache` Prewarming/Hot Reload)·Compute Pipeline/UAV/Dispatch·Async Compute GPU Culling/Indirect/MDI/`dispatchIndirect`/Bindless·Mesh Shader Capability·선택적 `RenderGraph`(DAG/자동 배리어/Aliasing/Culling/진단)·Frame Pacing/Present Mode(Fifo·Immediate·Mailbox·Tearing VRR)/최대 지연/GPU Stall 감지·HDR/Color Space/10-bit/sRGB(`RGBA8SRGB`/`BGRA8SRGB`/`RGB10A2UNorm`·HDR10·scRGB·정적 메타데이터)·Multi-Surface/다중 스왑체인 동기화/DPI·최소화/복원(`SurfaceMetrics`·`syncExtent`·`presentSwapChains`)·Dirty Region Rendering/Partial Present(`LoadOp::Load`·`presentDirtyRects`·최대 99.45x GPU 가속)·Native GPU Interop(비소유 `NativeHandle`·RAII `ExternalHandle`·D3D12↔Vulkan Cross-API 공유 버퍼/타임라인 펜스)·Zero-Copy Video 기반(`NV12`/`P010`·`R8`/`RG8`/`R16`/`RG16`·평면별 View/복사·BT.709 GPU 색 변환·Zero-Copy 공유·안전 복사 폴백)·외부 AI 연산 연계 비침투 브리지(CUDA/DirectML/ONNX Runtime 소유권·동기화 경계·3-Frame GPU-to-GPU 핑퐁·Fallback)·Vulkan `VK_EXT_memory_budget`(`P3-CAP-04`)·opt-in GPU-AV(`P3-CAP-07`)·opt-in 손실 시험 경로(`P3-CAP-03`)·Intel UHD 770 Vulkan WSI 출력(`P3-CAP-05`)·GPU Profiling 확장(최대 32중첩 GPU Timestamp Scope·ON/OFF 분리·카운터/캐시/스톨/VRAM)·디버깅 고도화(Crash Breadcrumbs 128링·자동 Leak Detection·PIX/RenderDoc 마커·Fault Injection·결정적 Input Fuzz 및 64비트 버퍼 오버플로 방어)·GraphicsUI 공통 기반 통합 예제·Sandbox RHI 비침투 독립 어댑터**, Depth/MRT, 정점/바인딩 레이아웃, GPU Timestamp(D3D12/Vulkan), 파이프라인 캐시, 6프로필 배포 후보·공통 무결성 감사 (`140/218` ID 완료) |
 | 최근 완료 작업 | `P3-CAP-05` (Intel UHD 770 Vulkan WSI 출력 확대: `swapchainMaintenance1` 분리·`QueueWaitIdle` 완료 보장·`DeviceWaitIdle` 파괴 보호 · 2GPU 전체 WSI 7스위트 고정 VVL 1.3.290 오류 0·설치 소비자), `P3-CAP-03`, `P3-CAP-07`, `P3-CAP-04`, `P9-SHD-02`, `P11-AI-01`, `P11-VID-01`, `P11-INT-01`, `P11-DBG-01`, `P12-UI-01`, `P10-DIRTY-01`, `P10-SURF-01`, `P10-HDR-01`, `P10-PRES-01`, `P9-CMP-02`, `P8-MEM-02`, `P8-TEX-04`, `P8-TEX-02`, `P12-SBX-01`, `P11-PROF-01`, `P9-RG-01`, `P8-MEM-01`, `P9-CMD-03`, `P9-CMD-02`, `P8-TEX-03`, `P9-CMP-01`, `P8-TEX-01`, `P9-CMD-01`, `P9-CMD-04`, `P8-CAP-01`, `P8-XFER-01/02/03/05` |

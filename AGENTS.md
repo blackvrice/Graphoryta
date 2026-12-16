@@ -1,18 +1,18 @@
-# GraphicsSDK 개발 지침
+# Graphoryta (구 GraphicsSDK) 개발 지침
 
 이 지침은 저장소 전체에서 작업하는 AI와 개발자에게 적용한다.
 사용자의 최신 명시적 요청을 우선하고 작업할 경로의 추가 지침도 확인한다.
-작업 시작 전에 [개발 인수인계](docs/AI_HANDOFF.md)를 읽는다.
+작업 시작 전에 [개발 인수인계](docs/AI_HANDOFF.md)와 [소스 지도](docs/SOURCE_MAP.md)를 읽는다.
 
 ## 프로젝트와 경계
 
-- C++23, CMake, namespace `gfx`, package `GraphicsSDK`, target `GraphicsSDK::Core`를 유지한다.
-  초기 배포는 정적 라이브러리이며 현재 버전은 개발 스냅샷 `0.0.1`이다.
+- C++23, CMake, namespace `graphoryta` (레거시 별칭 `gfx`), package `Graphoryta`, target `Graphoryta::Core` (레거시 호환 `GraphicsSDK::Core`)를 유지한다.
+  초기 배포는 정적 라이브러리이며 현재 버전은 `0.3.0`이다.
 - 독립 SDK의 정확성·안정성·성능·사용성을 함께 개선한다.
   기능과 성능은 실제 빌드·실행·측정한 범위에서 설명한다.
 - Sandbox는 읽기 전용 참고 저장소다. 소스·설정·파일·Git 상태를 변경하거나
-  브랜치·커밋·PR을 만들지 않는다. GraphicsSDK와 강제 통합하지 않는다.
-- 공개 `include/graphics`는 표준 C++ 타입을 사용한다. OS·D3D12·Vulkan·Metal
+  브랜치·커밋·PR을 만들지 않는다. Graphoryta와 강제 통합하지 않는다.
+- 공개 `include/graphoryta` (`include/graphics` 포워딩 포함)는 표준 C++ 타입을 사용한다. OS·D3D12·Vulkan·Metal
   타입과 헤더는 비공개 구현에 둔다. 경쟁 SDK, 창·asset framework, 특정 소비자에
   대한 의존성이 SDK 공개 API나 설치 export로 전파되지 않게 한다.
 - 의존성의 고정 revision, 승인된 패치 프로필과 라이선스 고지를 유지한다.
@@ -96,7 +96,7 @@
   최신 사용자가 범위를 바꾸면 그 지시를 따른다. 원격 URL과 브랜치를 확인하고
   작업한 파일만 선택해 커밋한다. 강제 푸시·기존 이력 재작성은 별도 요청이 필요하다.
   환경에서 요구하는 승인 절차는 따른다.
-- 기준 원격은 `https://github.com/blackvrice/GraphicsSDK.git`이며 현재 개발 브랜치는
+- 기준 원격은 `https://github.com/blackvrice/Graphoryta.git`이며 현재 개발 브랜치는
   `main`이다. 브랜치가 필요하면 `codex/` 접두사를 사용하되 현재 체크아웃과
   사용자의 브랜치 지시를 먼저 확인한다. 푸시 뒤 로컬과 원격 커밋의 일치를 확인한다.
 

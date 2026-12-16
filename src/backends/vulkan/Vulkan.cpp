@@ -746,9 +746,16 @@ struct State {
         {
             std::scoped_lock lock(poolMutex);
             if (!freeFences.empty()) {
-                out = freeFences.back();
+                VkFence reused = freeFences.back();
                 freeFences.pop_back();
-                return native->ResetFences(native->handle, 1, &out);
+                auto r = native->ResetFences(native->handle, 1, &reused);
+                if (r != VK_SUCCESS) {
+                    native->DestroyFence(native->handle, reused, nullptr);
+                    out = VK_NULL_HANDLE;
+                    return r;
+                }
+                out = reused;
+                return VK_SUCCESS;
             }
         }
         VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};

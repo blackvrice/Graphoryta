@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(GraphicsSDKExternalLinuxConsumer LANGUAGES CXX)
-find_package(GraphicsSDK 0.0.1 EXACT CONFIG REQUIRED)
+find_package(GraphicsSDK 0.3.1 EXACT CONFIG REQUIRED)
 add_executable(cpu_consumer consumer/main.cpp)
 target_link_libraries(cpu_consumer PRIVATE GraphicsSDK::Core)
 set(SUITES buffer texture render draw vertex binding depth timestamp)

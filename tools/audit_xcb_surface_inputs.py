@@ -38,13 +38,14 @@ def main():
         exported=(output/f'export-{policy}.txt').read_text()
         audit.require('xcb' not in exported.lower(),'Private XCB dependency leaked to installed target')
         prefix=ROOT/f'out/xcb-install-{policy}'
-        for p in (prefix/'include/graphics').glob('*.hpp'):
-            audit.require('#include <xcb/' not in p.read_text(),'Platform header leaked to public API')
+        for subdir in ('include/graphoryta', 'include/graphics'):
+            for p in (prefix/subdir).glob('*.hpp'):
+                audit.require('#include <xcb/' not in p.read_text(),'Platform header leaked to public API')
         notice=audit.notice(ROOT,actual_vendor,headers/'LICENSES/Apache-2.0.txt')
-        (prefix/'share/GraphicsSDK/THIRD_PARTY_NOTICES.txt').write_text(notice,encoding='utf-8')
+        (prefix/'share/Graphoryta/THIRD_PARTY_NOTICES.txt').write_text(notice,encoding='utf-8')
         (output/f'THIRD_PARTY_NOTICES-{policy}.txt').write_text(notice,encoding='utf-8')
-        library=prefix/'lib/libGraphicsSDKCore.a'
-        inventory=audit.payload(prefix,list((ROOT/'include/graphics').glob('*.hpp')),notice,hashlib.sha256(library.read_bytes()).hexdigest())
+        library=prefix/'lib/libGraphorytaCore.a'
+        inventory=audit.payload(prefix,list((ROOT/'include/graphics').glob('*.hpp')),notice,hashlib.sha256(library.read_bytes()).hexdigest(),graphoryta_headers=list((ROOT/'include/graphoryta').glob('*.hpp')))
         rows.append(dict(policy=policy,compiler_inputs=audited,installed_payload=inventory,notice=record(output/f'THIRD_PARTY_NOTICES-{policy}.txt')))
     runtime=[]
     for name in ('libxcb.so.1','libvulkan.so.1','libvulkan_lvp.so'):

@@ -51,7 +51,7 @@ jobs:
             ninja -C "out/xcb-consumer-$policy" -t commands > "out/xcb-surface-evidence/setup/consumer-commands-$policy.txt"
             nm -u "out/xcb-install-$policy/lib/libGraphorytaCore.a" > "out/xcb-surface-evidence/setup/undefined-$policy.txt"
             ! grep -E '\bU xcb_' "out/xcb-surface-evidence/setup/undefined-$policy.txt"
-            cp "out/xcb-install-$policy/lib/cmake/GraphicsSDK/GraphicsSDKTargets.cmake" "out/xcb-surface-evidence/setup/export-$policy.txt"
+            cp "out/xcb-install-$policy/lib/cmake/Graphoryta/GraphorytaTargets.cmake" "out/xcb-surface-evidence/setup/export-$policy.txt"
             ! grep -i xcb "out/xcb-surface-evidence/setup/export-$policy.txt"
           done
           dpkg-query -W -f='${Package} ${Version}\n' libvulkan1 mesa-vulkan-drivers libxcb1 libxcb1-dev xvfb xauth > out/xcb-surface-evidence/setup/packages.txt

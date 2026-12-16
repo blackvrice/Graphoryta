@@ -43,6 +43,10 @@ VKAPI_ATTR VkResult VKAPI_CALL createFence(VkDevice handle,const VkFenceCreateIn
     auto d=device(handle);work();if(consume(FenceLoss)){*out=VK_NULL_HANDLE;return loss(d);}
     return next<PFN_vkCreateFence>(d,"vkCreateFence")(handle,info,a,out);
 }
+VKAPI_ATTR VkResult VKAPI_CALL resetFences(VkDevice handle,uint32_t count,const VkFence* fences){
+    auto d=device(handle);work();if(consume(FenceLoss))return loss(d);
+    return next<PFN_vkResetFences>(d,"vkResetFences")(handle,count,fences);
+}
 VKAPI_ATTR VkResult VKAPI_CALL createBuffer(VkDevice h,const VkBufferCreateInfo* i,const VkAllocationCallbacks* a,VkBuffer* out){auto d=device(h);work();return next<PFN_vkCreateBuffer>(d,"vkCreateBuffer")(h,i,a,out);}
 VKAPI_ATTR VkResult VKAPI_CALL mapMemory(VkDevice h,VkDeviceMemory m,VkDeviceSize offset,VkDeviceSize size,VkMemoryMapFlags flags,void** out){auto d=device(h);work();return next<PFN_vkMapMemory>(d,"vkMapMemory")(h,m,offset,size,flags,out);}
 VKAPI_ATTR VkResult VKAPI_CALL begin(VkCommandBuffer c,const VkCommandBufferBeginInfo* i){auto d=device(c);work();return next<PFN_vkBeginCommandBuffer>(d,"vkBeginCommandBuffer")(c,i);}
@@ -80,7 +84,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL getInstance(VkInstance,const char*);
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL getDevice(VkDevice,const char*);
 PFN_vkVoidFunction deviceHook(const char* name){
 #define H(n,f) if(!std::strcmp(name,"vk" #n))return reinterpret_cast<PFN_vkVoidFunction>(f);
-    H(GetDeviceProcAddr,getDevice) H(DestroyDevice,destroyDevice) H(QueueSubmit,queueSubmit) H(GetFenceStatus,fenceStatus) H(CreateFence,createFence)
+    H(GetDeviceProcAddr,getDevice) H(DestroyDevice,destroyDevice) H(QueueSubmit,queueSubmit) H(GetFenceStatus,fenceStatus) H(CreateFence,createFence) H(ResetFences,resetFences)
     H(CreateBuffer,createBuffer) H(MapMemory,mapMemory) H(BeginCommandBuffer,begin) H(QueueWaitIdle,queueIdle) H(DeviceWaitIdle,deviceIdle)
 #undef H
     return nullptr;

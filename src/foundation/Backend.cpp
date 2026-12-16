@@ -14,6 +14,7 @@
 #include <queue>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -42,13 +43,46 @@ void ExternalHandle::reset() noexcept {
 }
 struct Device::GraphicsCache {
     struct Entry {
+        std::uint64_t keyHash{};
         GraphicsPipelineDesc desc;
         PipelinePtr pipeline;
     };
+    std::size_t maxEntries{8};
     std::list<Entry> entries;
 };
 
 namespace {
+std::uint64_t hashCombine64(std::uint64_t seed, std::uint64_t value) noexcept {
+    seed ^= value + 0x9e3779b97f4a7c15ull + (seed << 6) + (seed >> 2);
+    return seed;
+}
+
+std::uint64_t hashBytes64(std::span<const std::byte> data) noexcept {
+    std::uint64_t h = 14695981039346656037ull;
+    for (const std::byte b : data) {
+        h ^= static_cast<std::uint64_t>(std::to_integer<std::uint8_t>(b));
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+std::uint64_t hashGraphicsPipelineDesc(const GraphicsPipelineDesc& d) noexcept {
+    std::uint64_t h = 14695981039346656037ull;
+    h = hashCombine64(h, hashBytes64(d.vertex.bytes));
+    h = hashCombine64(h, hashBytes64(d.fragment.bytes));
+    h = hashCombine64(h, static_cast<std::uint64_t>(d.colorFormat));
+    h = hashCombine64(h, (d.sampledTexture ? 1ull : 0ull) | (d.alphaBlend ? 2ull : 0ull));
+    h = hashCombine64(h, static_cast<std::uint64_t>(d.topology));
+    h = hashCombine64(h, static_cast<std::uint64_t>(d.rasterizer.cullMode));
+    h = hashCombine64(h, static_cast<std::uint64_t>(d.rasterizer.frontFace));
+    h = hashCombine64(h, static_cast<std::uint64_t>(d.rasterizer.depthBias));
+    h = hashCombine64(h, static_cast<std::uint64_t>(d.depthState.compare));
+    h = hashCombine64(h, (d.depthState.testEnabled ? 1ull : 0ull) | (d.depthState.writeEnabled ? 2ull : 0ull));
+    h = hashCombine64(h, d.vertexLayout.attributes.size());
+    h = hashCombine64(h, d.bindingLayout.entries.size());
+    h = hashCombine64(h, d.bindingLayout.samplers.size());
+    return h;
+}
 bool validQueueType(QueueType type) noexcept {
     return type == QueueType::Graphics || type == QueueType::Compute || type == QueueType::Copy;
 }
@@ -163,11 +197,9 @@ public:
     UploadRingDesc description() const override { return desc; }
 
     Result<UploadAllocation> allocate(std::uint64_t bytes, std::uint64_t alignment) override {
-        auto q = targetQueue();
-        if (!q) return std::unexpected(q.error());
-        auto reclaimed = reclaimInternal(**q);
-        if (!reclaimed) return std::unexpected(reclaimed.error());
-
+        if (!alive || !*alive) {
+            return std::unexpected(Error{ErrorCode::DeviceLost, "Owning device has been destroyed"});
+        }
         const std::uint64_t align = alignment ? alignment : desc.alignment;
         if (!bytes) {
             return std::unexpected(Error{ErrorCode::InvalidArgument, "UploadRing allocation requires positive size"});
@@ -179,6 +211,7 @@ public:
             return std::unexpected(Error{ErrorCode::InvalidArgument, "UploadRing allocation exceeds single-segment capacity"});
         }
 
+        // Fast path: bump-allocate inside the currently active segment without polling the GPU fence.
         if (!activeOrder.empty()) {
             const std::uint32_t curIdx = activeOrder.back();
             auto& seg = segments[curIdx];
@@ -190,6 +223,11 @@ public:
                 return UploadAllocation{seg.buffer, aligned, bytes, seg.cursor - prev, curIdx};
             }
         }
+
+        auto q = targetQueue();
+        if (!q) return std::unexpected(q.error());
+        auto reclaimed = reclaimInternal(**q);
+        if (!reclaimed) return std::unexpected(reclaimed.error());
 
         const std::uint32_t count = static_cast<std::uint32_t>(segments.size());
         const std::uint32_t startIdx = activeOrder.empty() ? nextFreeHint : ((activeOrder.back() + 1u) % count);
@@ -343,7 +381,9 @@ class ReadbackPoolImpl final : public ReadbackPool {
     std::uint64_t observedQueueId{};
     std::deque<IdleEntry> idle;
     std::deque<InFlightEntry> inFlight;
+    std::unordered_set<const Buffer*> pooledOrInFlight;
     std::unordered_map<const Buffer*, std::weak_ptr<Buffer>> leased;
+    std::uint32_t opsSinceSweep{};
     std::uint64_t pooledBytes{};
     std::uint64_t inFlightBytes{};
     std::uint64_t hits{};
@@ -357,18 +397,19 @@ class ReadbackPoolImpl final : public ReadbackPool {
         return device->queue(desc.queue);
     }
 
-    void sweepLeased() {
+    void maybeSweepLeased() {
+        if (++opsSinceSweep < 64u && leased.size() < 64u) return;
+        opsSinceSweep = 0;
         std::erase_if(leased, [](const auto& pair) { return pair.second.expired(); });
     }
 
     bool isPooledOrInFlight(const Buffer* ptr) const {
-        for (const auto& e : idle) if (e.buffer.get() == ptr) return true;
-        for (const auto& e : inFlight) if (e.buffer.get() == ptr) return true;
-        return false;
+        return pooledOrInFlight.contains(ptr);
     }
 
     void enforceCaps() {
         while (!idle.empty() && (pooledBytes > desc.maxPooledBytes || idle.size() > desc.maxPooledBuffers)) {
+            pooledOrInFlight.erase(idle.front().buffer.get());
             pooledBytes -= idle.front().size;
             idle.pop_front();
             ++evictions;
@@ -376,6 +417,7 @@ class ReadbackPoolImpl final : public ReadbackPool {
     }
 
     Result<std::uint64_t> reclaimInternal(CommandQueue& q) {
+        if (inFlight.empty()) return 0u;
         auto completed = q.completedValue();
         if (!completed) return std::unexpected(completed.error());
         std::uint64_t moved = 0;
@@ -413,15 +455,19 @@ public:
         auto best = idle.end();
         for (auto it = idle.begin(); it != idle.end(); ++it) {
             if (it->size >= minBytes && it->size <= maxAcceptable) {
-                if (best == idle.end() || it->size < best->size) best = it;
+                if (best == idle.end() || it->size < best->size) {
+                    best = it;
+                    if (it->size == minBytes) break;
+                }
             }
         }
         if (best != idle.end()) {
             BufferPtr buf = std::move(best->buffer);
+            pooledOrInFlight.erase(buf.get());
             pooledBytes -= best->size;
             idle.erase(best);
             ++hits;
-            sweepLeased();
+            maybeSweepLeased();
             leased[buf.get()] = buf;
             return buf;
         }
@@ -429,7 +475,7 @@ public:
         auto created = device->createBuffer({bucketBytes, Memory::Readback});
         if (!created) return std::unexpected(created.error());
         ++misses;
-        sweepLeased();
+        maybeSweepLeased();
         leased[created->get()] = *created;
         return created;
     }
@@ -452,6 +498,7 @@ public:
         if (found == leased.end() || found->second.expired()) {
             return std::unexpected(Error{ErrorCode::WrongDevice, "Buffer was not acquired from this ReadbackPool"});
         }
+        std::uint64_t completedVal = 0;
         if (fence.value) {
             if (!fence.device) {
                 return std::unexpected(Error{ErrorCode::InvalidArgument, "Invalid recycle Fence device identity"});
@@ -460,12 +507,15 @@ public:
                 return std::unexpected(Error{ErrorCode::WrongDevice, "Recycle Fence belongs to another queue or device"});
             }
             observedQueueId = fence.device;
+            auto completed = (*q)->completedValue();
+            if (!completed) return std::unexpected(completed.error());
+            completedVal = *completed;
         }
-        auto completed = (*q)->completedValue();
-        if (!completed) return std::unexpected(completed.error());
         const std::uint64_t size = buffer->description().size;
+        const Buffer* rawPtr = buffer.get();
         leased.erase(found);
-        if (fence.value > *completed) {
+        pooledOrInFlight.insert(rawPtr);
+        if (fence.value > completedVal) {
             inFlightBytes += size;
             inFlight.push_back(InFlightEntry{std::move(buffer), size, fence.value});
         } else {
@@ -489,6 +539,7 @@ public:
         if (!reclaimed) return std::unexpected(reclaimed.error());
         std::uint64_t freed = 0;
         while (!idle.empty() && pooledBytes > targetMaxBytes) {
+            pooledOrInFlight.erase(idle.front().buffer.get());
             freed += idle.front().size;
             pooledBytes -= idle.front().size;
             idle.pop_front();
@@ -549,8 +600,11 @@ class TransientResourcePoolImpl final : public TransientResourcePool {
     std::deque<InFlightBuffer> inFlightBuffers;
     std::deque<IdleTexture> idleTextures;
     std::deque<InFlightTexture> inFlightTextures;
+    std::unordered_set<const Buffer*> pooledOrInFlightBuffers;
+    std::unordered_set<const Texture*> pooledOrInFlightTextures;
     std::unordered_map<const Buffer*, std::weak_ptr<Buffer>> leasedBuffers;
     std::unordered_map<const Texture*, std::weak_ptr<Texture>> leasedTextures;
+    std::uint32_t opsSinceSweep{};
     std::uint64_t pooledBytes{};
     std::uint64_t inFlightBytes{};
     std::uint64_t hits{};
@@ -564,7 +618,9 @@ class TransientResourcePoolImpl final : public TransientResourcePool {
         return device->queue(desc.queue);
     }
 
-    void sweepLeased() {
+    void maybeSweepLeased() {
+        if (++opsSinceSweep < 64u && (leasedBuffers.size() + leasedTextures.size()) < 64u) return;
+        opsSinceSweep = 0;
         std::erase_if(leasedBuffers, [](const auto& pair) { return pair.second.expired(); });
         std::erase_if(leasedTextures, [](const auto& pair) { return pair.second.expired(); });
     }
@@ -580,10 +636,12 @@ class TransientResourcePoolImpl final : public TransientResourcePool {
             const bool popBuf = !idleBuffers.empty() &&
                 (idleTextures.empty() || idleBuffers.front().seq <= idleTextures.front().seq);
             if (popBuf) {
+                pooledOrInFlightBuffers.erase(idleBuffers.front().buffer.get());
                 freed += idleBuffers.front().size;
                 pooledBytes -= idleBuffers.front().size;
                 idleBuffers.pop_front();
             } else {
+                pooledOrInFlightTextures.erase(idleTextures.front().texture.get());
                 freed += idleTextures.front().bytes;
                 pooledBytes -= idleTextures.front().bytes;
                 idleTextures.pop_front();
@@ -595,10 +653,11 @@ class TransientResourcePoolImpl final : public TransientResourcePool {
     }
 
     Result<std::uint64_t> reclaimInternal(CommandQueue& q) {
+        if (inFlightBuffers.empty() && inFlightTextures.empty()) return 0u;
         auto completed = q.completedValue();
         if (!completed) return std::unexpected(completed.error());
         std::uint64_t moved = 0;
-        {
+        if (!inFlightBuffers.empty()) {
             std::deque<InFlightBuffer> remaining;
             for (auto& e : inFlightBuffers) {
                 if (e.fenceValue <= *completed) {
@@ -612,7 +671,7 @@ class TransientResourcePoolImpl final : public TransientResourcePool {
             }
             inFlightBuffers = std::move(remaining);
         }
-        {
+        if (!inFlightTextures.empty()) {
             std::deque<InFlightTexture> remaining;
             for (auto& e : inFlightTextures) {
                 if (e.fenceValue <= *completed) {
@@ -677,22 +736,26 @@ public:
         for (auto it = idleBuffers.begin(); it != idleBuffers.end(); ++it) {
             if (it->desc.memory == req.memory && it->desc.storage == req.storage &&
                 it->size >= req.size && it->size <= maxAcceptable) {
-                if (best == idleBuffers.end() || it->size < best->size) best = it;
+                if (best == idleBuffers.end() || it->size < best->size) {
+                    best = it;
+                    if (it->size == req.size) break;
+                }
             }
         }
         if (best != idleBuffers.end()) {
             BufferPtr buf = std::move(best->buffer);
+            pooledOrInFlightBuffers.erase(buf.get());
             pooledBytes -= best->size;
             idleBuffers.erase(best);
             ++hits;
-            sweepLeased();
+            maybeSweepLeased();
             leasedBuffers[buf.get()] = buf;
             return buf;
         }
         auto created = device->createBuffer(req);
         if (!created) return std::unexpected(created.error());
         ++misses;
-        sweepLeased();
+        maybeSweepLeased();
         leasedBuffers[created->get()] = *created;
         return created;
     }
@@ -705,10 +768,11 @@ public:
         for (auto it = idleTextures.begin(); it != idleTextures.end(); ++it) {
             if (sameTextureDesc(it->desc, req)) {
                 TexturePtr tex = std::move(it->texture);
+                pooledOrInFlightTextures.erase(tex.get());
                 pooledBytes -= it->bytes;
                 idleTextures.erase(it);
                 ++hits;
-                sweepLeased();
+                maybeSweepLeased();
                 leasedTextures[tex.get()] = tex;
                 return tex;
             }
@@ -716,7 +780,7 @@ public:
         auto created = device->createTexture(req);
         if (!created) return std::unexpected(created.error());
         ++misses;
-        sweepLeased();
+        maybeSweepLeased();
         leasedTextures[created->get()] = *created;
         return created;
     }
@@ -729,25 +793,27 @@ public:
         if (!buffer) {
             return std::unexpected(Error{ErrorCode::InvalidArgument, "TransientResourcePool::recycle requires a non-null buffer"});
         }
-        for (const auto& e : idleBuffers) if (e.buffer.get() == buffer.get())
-            return std::unexpected(Error{ErrorCode::InvalidState, "Buffer is already recycled in TransientResourcePool"});
-        for (const auto& e : inFlightBuffers) if (e.buffer.get() == buffer.get())
+        if (pooledOrInFlightBuffers.contains(buffer.get()))
             return std::unexpected(Error{ErrorCode::InvalidState, "Buffer is already recycled in TransientResourcePool"});
         const auto found = leasedBuffers.find(buffer.get());
         if (found == leasedBuffers.end() || found->second.expired()) {
             return std::unexpected(Error{ErrorCode::WrongDevice, "Buffer was not acquired from this TransientResourcePool"});
         }
+        std::uint64_t completedVal = 0;
         if (fence.value) {
             if (!fence.device) return std::unexpected(Error{ErrorCode::InvalidArgument, "Invalid recycle Fence device identity"});
             if (observedQueueId && fence.device != observedQueueId)
                 return std::unexpected(Error{ErrorCode::WrongDevice, "Recycle Fence belongs to another queue or device"});
             observedQueueId = fence.device;
+            auto completed = (*q)->completedValue();
+            if (!completed) return std::unexpected(completed.error());
+            completedVal = *completed;
         }
-        auto completed = (*q)->completedValue();
-        if (!completed) return std::unexpected(completed.error());
         const auto bDesc = buffer->description();
+        const Buffer* rawPtr = buffer.get();
         leasedBuffers.erase(found);
-        if (fence.value > *completed) {
+        pooledOrInFlightBuffers.insert(rawPtr);
+        if (fence.value > completedVal) {
             inFlightBytes += bDesc.size;
             inFlightBuffers.push_back(InFlightBuffer{std::move(buffer), bDesc, bDesc.size, fence.value});
         } else {
@@ -766,26 +832,28 @@ public:
         if (!texture) {
             return std::unexpected(Error{ErrorCode::InvalidArgument, "TransientResourcePool::recycle requires a non-null texture"});
         }
-        for (const auto& e : idleTextures) if (e.texture.get() == texture.get())
-            return std::unexpected(Error{ErrorCode::InvalidState, "Texture is already recycled in TransientResourcePool"});
-        for (const auto& e : inFlightTextures) if (e.texture.get() == texture.get())
+        if (pooledOrInFlightTextures.contains(texture.get()))
             return std::unexpected(Error{ErrorCode::InvalidState, "Texture is already recycled in TransientResourcePool"});
         const auto found = leasedTextures.find(texture.get());
         if (found == leasedTextures.end() || found->second.expired()) {
             return std::unexpected(Error{ErrorCode::WrongDevice, "Texture was not acquired from this TransientResourcePool"});
         }
+        std::uint64_t completedVal = 0;
         if (fence.value) {
             if (!fence.device) return std::unexpected(Error{ErrorCode::InvalidArgument, "Invalid recycle Fence device identity"});
             if (observedQueueId && fence.device != observedQueueId)
                 return std::unexpected(Error{ErrorCode::WrongDevice, "Recycle Fence belongs to another queue or device"});
             observedQueueId = fence.device;
+            auto completed = (*q)->completedValue();
+            if (!completed) return std::unexpected(completed.error());
+            completedVal = *completed;
         }
-        auto completed = (*q)->completedValue();
-        if (!completed) return std::unexpected(completed.error());
         const auto tDesc = texture->description();
         const std::uint64_t bytes = estimateTextureBytes(*texture);
+        const Texture* rawPtr = texture.get();
         leasedTextures.erase(found);
-        if (fence.value > *completed) {
+        pooledOrInFlightTextures.insert(rawPtr);
+        if (fence.value > completedVal) {
             inFlightBytes += bytes;
             inFlightTextures.push_back(InFlightTexture{std::move(texture), tDesc, bytes, fence.value});
         } else {
@@ -1150,13 +1218,15 @@ Result<std::unique_ptr<TransientResourcePool>> Device::createTransientResourcePo
 
 Result<CachedGraphicsPipeline> Device::createCachedGraphicsPipeline(const GraphicsPipelineDesc& desc) {
     if (auto status = checkStatus(); !status) return std::unexpected(status.error());
+    const std::uint64_t keyHash = hashGraphicsPipelineDesc(desc);
     if (graphicsCache) {
         auto& entries = graphicsCache->entries;
-        const auto found = std::ranges::find(entries, desc, &GraphicsCache::Entry::desc);
-        if (found != entries.end()) {
-            entries.splice(entries.end(), entries, found);
-            if (profiling) profiling->recordPipelineCache(true);
-            return CachedGraphicsPipeline{found->pipeline, true};
+        for (auto it = entries.begin(); it != entries.end(); ++it) {
+            if (it->keyHash == keyHash && it->desc == desc) {
+                entries.splice(entries.end(), entries, it);
+                if (profiling) profiling->recordPipelineCache(true);
+                return CachedGraphicsPipeline{it->pipeline, true};
+            }
         }
     }
     auto pipeline = createGraphicsPipeline(desc);
@@ -1165,15 +1235,28 @@ Result<CachedGraphicsPipeline> Device::createCachedGraphicsPipeline(const Graphi
     if (cacheableKey(desc)) {
         if (!graphicsCache) graphicsCache = std::make_unique<GraphicsCache>();
         auto& entries = graphicsCache->entries;
-        entries.push_back({desc, *pipeline});
-        if (entries.size() > 8) entries.pop_front();
+        entries.push_back({keyHash, desc, *pipeline});
+        while (entries.size() > graphicsCache->maxEntries) entries.pop_front();
     }
     return CachedGraphicsPipeline{std::move(*pipeline), false};
 }
 
+Result<void> Device::setGraphicsPipelineCacheCapacity(std::size_t maxEntries) {
+    if (auto status = checkStatus(); !status) return status;
+    if (maxEntries == 0u || maxEntries > 256u) {
+        return std::unexpected(Error{ErrorCode::InvalidArgument, "Graphics pipeline cache capacity must be 1..256"});
+    }
+    if (!graphicsCache) graphicsCache = std::make_unique<GraphicsCache>();
+    graphicsCache->maxEntries = maxEntries;
+    while (graphicsCache->entries.size() > maxEntries) {
+        graphicsCache->entries.pop_front();
+    }
+    return {};
+}
+
 Result<void> Device::clearGraphicsPipelineCache() {
     if (auto status = checkStatus(); !status) return status;
-    graphicsCache.reset();
+    if (graphicsCache) graphicsCache->entries.clear();
     return {};
 }
 
@@ -1368,16 +1451,57 @@ struct ShaderVariantCache::Impl {
         PipelinePtr pipeline;
     };
     std::vector<Entry> entries;
+    std::unordered_map<std::uint64_t, std::vector<std::size_t>> hashIndex;
+
+    static bool isDefineOrdered(const ShaderDefine& a, const ShaderDefine& b) {
+        return a.name != b.name ? a.name < b.name : a.value < b.value;
+    }
 
     static ShaderVariantKey normalize(ShaderVariantKey key) {
-        std::sort(key.defines.begin(), key.defines.end(), [](const ShaderDefine& a, const ShaderDefine& b) {
-            return a.name != b.name ? a.name < b.name : a.value < b.value;
-        });
+        if (!std::is_sorted(key.defines.begin(), key.defines.end(), isDefineOrdered)) {
+            std::sort(key.defines.begin(), key.defines.end(), isDefineOrdered);
+        }
         return key;
+    }
+
+    static std::uint64_t hashIdentity(const ShaderVariantKey& key) noexcept {
+        std::uint64_t h = 14695981039346656037ull;
+        auto mixStr = [&](std::string_view s) {
+            for (const char c : s) {
+                h ^= static_cast<std::uint64_t>(static_cast<unsigned char>(c));
+                h *= 1099511628211ull;
+            }
+            h ^= 0xffull;
+            h *= 1099511628211ull;
+        };
+        mixStr(key.name);
+        for (const auto& d : key.defines) {
+            mixStr(d.name);
+            mixStr(d.value);
+        }
+        return h;
     }
 
     static bool sameIdentity(const ShaderVariantKey& a, const ShaderVariantKey& b) {
         return a.name == b.name && a.defines == b.defines;
+    }
+
+    std::size_t* findIndexPtr(const ShaderVariantKey& normalizedKey, std::uint64_t h) {
+        auto it = hashIndex.find(h);
+        if (it == hashIndex.end()) return nullptr;
+        for (auto& idx : it->second) {
+            if (sameIdentity(entries[idx].key, normalizedKey)) return &idx;
+        }
+        return nullptr;
+    }
+
+    const Entry* findEntry(const ShaderVariantKey& normalizedKey, std::uint64_t h) const {
+        auto it = hashIndex.find(h);
+        if (it == hashIndex.end()) return nullptr;
+        for (const std::size_t idx : it->second) {
+            if (sameIdentity(entries[idx].key, normalizedKey)) return &entries[idx];
+        }
+        return nullptr;
     }
 };
 
@@ -1402,22 +1526,23 @@ Result<CachedGraphicsPipeline> ShaderVariantCache::getOrCompile(
         return std::unexpected(Error{ErrorCode::InvalidArgument, "ShaderVariantKey::name must not be empty"});
     }
     const auto key = Impl::normalize(rawKey);
-    for (auto& e : impl->entries) {
-        if (Impl::sameIdentity(e.key, key)) {
-            if (e.key.sourceHash == key.sourceHash && e.pipeline) {
-                return CachedGraphicsPipeline{e.pipeline, true};
-            }
-            // Input/sourceHash changed: recompile and replace atomically.
-            auto compiled = device.createGraphicsPipeline(desc);
-            if (!compiled) return std::unexpected(compiled.error());
-            e.key = key;
-            e.pipeline = *compiled;
-            return CachedGraphicsPipeline{e.pipeline, false};
+    const std::uint64_t h = Impl::hashIdentity(key);
+    if (auto* idxPtr = impl->findIndexPtr(key, h)) {
+        auto& e = impl->entries[*idxPtr];
+        if (e.key.sourceHash == key.sourceHash && e.pipeline) {
+            return CachedGraphicsPipeline{e.pipeline, true};
         }
+        auto compiled = device.createGraphicsPipeline(desc);
+        if (!compiled) return std::unexpected(compiled.error());
+        e.key = key;
+        e.pipeline = *compiled;
+        return CachedGraphicsPipeline{e.pipeline, false};
     }
     auto compiled = device.createGraphicsPipeline(desc);
     if (!compiled) return std::unexpected(compiled.error());
+    const std::size_t newIdx = impl->entries.size();
     impl->entries.push_back({key, *compiled});
+    impl->hashIndex[h].push_back(newIdx);
     return CachedGraphicsPipeline{*compiled, false};
 }
 
@@ -1450,26 +1575,34 @@ Result<PipelinePtr> ShaderVariantCache::hotReload(
         return std::unexpected(Error{ErrorCode::InvalidArgument, "ShaderVariantKey::name must not be empty"});
     }
     const auto key = Impl::normalize(rawKey);
+    const std::uint64_t h = Impl::hashIdentity(key);
     // Compile the new pipeline first so that any failure leaves the existing valid variant untouched.
     auto compiled = device.createGraphicsPipeline(newDesc);
     if (!compiled) return std::unexpected(compiled.error());
-    for (auto& e : impl->entries) {
-        if (Impl::sameIdentity(e.key, key)) {
-            e.key = key;
-            e.pipeline = *compiled;
-            return e.pipeline;
-        }
+    if (auto* idxPtr = impl->findIndexPtr(key, h)) {
+        auto& e = impl->entries[*idxPtr];
+        e.key = key;
+        e.pipeline = *compiled;
+        return e.pipeline;
     }
+    const std::size_t newIdx = impl->entries.size();
     impl->entries.push_back({key, *compiled});
+    impl->hashIndex[h].push_back(newIdx);
     return *compiled;
 }
 
 PipelinePtr ShaderVariantCache::find(const ShaderVariantKey& rawKey) const {
-    const auto key = Impl::normalize(rawKey);
-    for (const auto& e : impl->entries) {
-        if (Impl::sameIdentity(e.key, key) && e.key.sourceHash == key.sourceHash) {
-            return e.pipeline;
+    if (std::is_sorted(rawKey.defines.begin(), rawKey.defines.end(), Impl::isDefineOrdered)) {
+        const std::uint64_t h = Impl::hashIdentity(rawKey);
+        if (const auto* e = impl->findEntry(rawKey, h)) {
+            if (e->key.sourceHash == rawKey.sourceHash) return e->pipeline;
         }
+        return nullptr;
+    }
+    const auto key = Impl::normalize(rawKey);
+    const std::uint64_t h = Impl::hashIdentity(key);
+    if (const auto* e = impl->findEntry(key, h)) {
+        if (e->key.sourceHash == key.sourceHash) return e->pipeline;
     }
     return nullptr;
 }
@@ -1480,6 +1613,7 @@ std::size_t ShaderVariantCache::size() const noexcept {
 
 void ShaderVariantCache::clear() {
     impl->entries.clear();
+    impl->hashIndex.clear();
 }
 
 Result<void> ShaderVariantCache::saveToDisk(Device& device, std::string_view path) const {

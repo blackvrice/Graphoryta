@@ -4,7 +4,7 @@
 #include <string_view>
 
 int main() {
-    if (graphoryta::version != "0.1.0") return 1;
+    if (graphoryta::version != "0.2.0") return 1;
     if (graphoryta::buildFingerprint().size() != 64) return 1;
 
     graphoryta::BindingLayout layout{};

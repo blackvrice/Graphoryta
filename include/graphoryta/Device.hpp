@@ -112,8 +112,10 @@ public:
     // ErrorCode::Unsupported when hardware or SDK mesh shader pipeline support is unavailable.
     [[nodiscard]] virtual Result<PipelinePtr> createMeshPipeline(const MeshPipelineDesc&) = 0;
     // Creating thread only. Exact descriptor match within this device generation.
-    // The cache retains up to eight pipelines. Oversized keys are created uncached.
+    // Defaults to 8 LRU entries (preserving legacy contract); configurable via setGraphicsPipelineCacheCapacity().
     [[nodiscard]] Result<CachedGraphicsPipeline> createCachedGraphicsPipeline(const GraphicsPipelineDesc&);
+    // Creating thread only. Configures the LRU cache capacity (1..256 entries) and trims excess oldest entries.
+    [[nodiscard]] Result<void> setGraphicsPipelineCacheCapacity(std::size_t maxEntries);
     // Drops cache ownership. Existing handles and recorded work remain valid.
     [[nodiscard]] Result<void> clearGraphicsPipelineCache();
     [[nodiscard]] virtual Result<std::unique_ptr<CommandList>> createCommandList() = 0;

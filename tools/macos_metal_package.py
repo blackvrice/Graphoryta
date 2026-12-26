@@ -1,6 +1,7 @@
 """Build and audit an independent consumer of a relocated macOS Metal SDK ZIP."""
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import os
@@ -26,6 +27,27 @@ CONFIG_FILES = ('GraphicsSDKConfig.cmake', 'GraphicsSDKConfigVersion.cmake',
 HEADERS = {f'graphics/{name}.hpp' for name in ('Backend', 'Bindings', 'CommandList', 'CommandQueue', 'Device', 'Graphics',
                                               'Pipeline', 'RenderPass', 'Resources', 'Shader', 'Surface', 'SwapChain', 'Types')}
 PAYLOAD_FILES = {LIBRARY, NOTICE, *(CONFIG+p for p in CONFIG_FILES), *('include/'+h for h in HEADERS)}
+
+
+@dataclasses.dataclass(frozen=True)
+class Layout:
+    name: str
+    library: str
+    notice: str
+    configs: tuple
+    headers: frozenset
+
+    @property
+    def files(self):
+        return {self.library, self.notice, *self.configs, *('include/'+h for h in self.headers)}
+
+
+# Saved evidence and the 0.0.1 candidates keep the GraphicsSDK layout; new packages use Graphoryta plus its compatibility config.
+LEGACY = Layout('GraphicsSDK', LIBRARY, NOTICE, tuple(CONFIG+p for p in CONFIG_FILES), frozenset(HEADERS))
+CURRENT = Layout('Graphoryta', 'lib/libGraphorytaCore.a', 'share/Graphoryta/LICENSE',
+                 (*(f'lib/cmake/Graphoryta/Graphoryta{p}.cmake' for p in ('Config', 'ConfigVersion', 'Dependency', 'Targets', 'Targets-release')),
+                  CONFIG+'GraphicsSDKConfig.cmake', CONFIG+'GraphicsSDKConfigVersion.cmake'),
+                 frozenset(HEADERS | {h.replace('graphics/', 'graphoryta/') for h in HEADERS} | {'graphoryta/graphoryta.hpp'}))
 SDK_UNITS = (*CORE, 'src/backends/metal/Metal.cpp')
 OBJECTS = {pathlib.PurePosixPath(p).name+'.o' for p in SDK_UNITS}
 BASE_FRAMEWORKS = {'Metal', 'Foundation', 'QuartzCore'}
@@ -34,21 +56,21 @@ SYSTEM_LIBS = {'/usr/lib/libSystem.B.dylib', '/usr/lib/libc++.1.dylib', '/usr/li
 CORE_FOUNDATION = '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation'
 
 
-def payload(prefix, headers):
-    require(len(headers) == len(HEADERS) and {h['path'] for h in headers} == HEADERS, 'Public header allowlist differs')
+def payload(prefix, headers, layout=CURRENT):
+    require(len(headers) == len(layout.headers) and {h['path'] for h in headers} == layout.headers, 'Public header allowlist differs')
     nodes = list(prefix.rglob('*'))
     require(not any(p.is_symlink() for p in nodes), 'Package contains a symlink')
     files = {p.relative_to(prefix).as_posix() for p in nodes if p.is_file()}
-    require(files == PAYLOAD_FILES, f'Unexpected package members: {sorted(files ^ PAYLOAD_FILES)}')
+    require(files == layout.files, f'Unexpected package members: {sorted(files ^ layout.files)}')
     for h in headers:
         require(sha(prefix/'include'/h['path']) == h['sha256'], 'Public header bytes changed')
     return [dict(path=p, bytes=(prefix/p).stat().st_size, sha256=sha(prefix/p)) for p in sorted(files)]
 
 
-def verify_zip(archive, manifest, expected_sha):
+def verify_zip(archive, manifest, expected_sha, layout=LEGACY):
     require(sha(archive) == expected_sha, 'SDK ZIP hash differs from the audited package')
     with zipfile.ZipFile(archive) as zip_file:
-        require(zip_file.namelist() == sorted(PAYLOAD_FILES), 'SDK ZIP contains missing or extra members')
+        require(zip_file.namelist() == sorted(layout.files), 'SDK ZIP contains missing or extra members')
         for item in manifest:
             info = zip_file.getinfo(item['path'])
             require(info.file_size == item['bytes'] and (info.external_attr >> 16) & 0o170000 == 0o100000,
@@ -56,16 +78,16 @@ def verify_zip(archive, manifest, expected_sha):
             require(hashlib.sha256(zip_file.read(info)).hexdigest() == item['sha256'], 'SDK ZIP member bytes differ')
 
 
-def exports(folder):
-    for name in CONFIG_FILES:
-        text = (folder/name).read_text(encoding='utf-8')
+def exports(folder, layout=LEGACY):
+    for config in layout.configs:
+        text = (folder/pathlib.PurePosixPath(config).name).read_text(encoding='utf-8')
         require(not re.search(r'(?m)(?:/Applications/|/Users/|/private/var/|/opt/homebrew/|\.deps/|libSDL|libLLGL|Vulkan\.framework)', text),
                 'CMake package embeds a build-machine path or a foreign backend')
-    targets = (folder/'GraphicsSDKTargets.cmake').read_text()
+    targets = (folder/f'{layout.name}Targets.cmake').read_text()
     found = set(re.findall(r'-framework (\w+)', targets))
     require(BASE_FRAMEWORKS <= found <= FRAMEWORKS, 'Metal framework names missing or changed in the export')
-    release = (folder/'GraphicsSDKTargets-release.cmake').read_text()
-    require('${_IMPORT_PREFIX}/'+LIBRARY in release, 'SDK archive is not relative to the install prefix')
+    release = (folder/f'{layout.name}Targets-release.cmake').read_text()
+    require('${_IMPORT_PREFIX}/'+layout.library in release, 'SDK archive is not relative to the install prefix')
 
 
 def under(path, root):
@@ -151,17 +173,18 @@ def check(out, archive=None):
     if members and members[0] in ('__.SYMDEF', '__.SYMDEF SORTED'):
         members = members[1:]
     require(len(members) == len(OBJECTS) and set(members) == OBJECTS, 'Unexpected static archive members')
-    exports(out/'package-config')
     manifest = read(out/'payload.json')
-    require(manifest == r['payload'] and [row['path'] for row in manifest] == sorted(PAYLOAD_FILES), 'Package manifest differs')
+    layout = CURRENT if any(row['path'] == CURRENT.library for row in manifest) else LEGACY
+    exports(out/'package-config', layout)
+    require(manifest == r['payload'] and [row['path'] for row in manifest] == sorted(layout.files), 'Package manifest differs')
     if archive:
-        verify_zip(archive, manifest, r['zip_sha256'])
+        verify_zip(archive, manifest, r['zip_sha256'], layout)
     for item in manifest:
         name = item['path']
-        if name.startswith(CONFIG):
-            file = out/'package-config'/name.removeprefix(CONFIG)
+        if name in layout.configs:
+            file = out/'package-config'/pathlib.PurePosixPath(name).name
             require(sha(file) == item['sha256'] and file.stat().st_size == item['bytes'], 'Export bytes differ from ZIP manifest')
-        elif name == NOTICE:
+        elif name == layout.notice:
             require(sha(out/'LICENSE') == item['sha256'], 'Packaged license evidence differs')
     build = r['consumer_build']
     package = r['relocated_prefix']
@@ -172,11 +195,11 @@ def check(out, archive=None):
     compiler_roots = (r['sysroot'], r['clang_resources'], r['stdlib_headers'])
     require(all(under(p, r['source_directory']+'/include') or under(p, r['source_directory']+'/src')
                 for p in r['sdk_input_paths']), 'Compiler allowlist escaped SDK source directories')
-    sdk = dependencies((raw/'sdk-deps.stdout').read_text(), ['CMakeFiles/GraphicsSDKCore.dir/'+p+'.o' for p in SDK_UNITS],
+    sdk = dependencies((raw/'sdk-deps.stdout').read_text(), [f'CMakeFiles/{layout.name}Core.dir/{p}.o' for p in SDK_UNITS],
                        set(r['sdk_input_paths']), compiler_roots)
     consumer = dependencies((raw/'consumer-deps.stdout').read_text(), [obj],
                             {r['consumer_source']+'/Consumer.cpp', *(package+'/'+x['path'] for x in manifest if x['path'].startswith('include/'))}, compiler_roots)
-    link = linker((out/'consumer.map').read_text(), package+'/'+LIBRARY, obj, r['sysroot'], build)
+    link = linker((out/'consumer.map').read_text(), package+'/'+layout.library, obj, r['sysroot'], build)
     system = dylibs((raw/'dylibs.stdout').read_text())
     data = read(raw/'run.stdout')
     result(data, r['SDK_source_fingerprint'])
@@ -200,16 +223,18 @@ def run(evidence, out):
     (out/'commands').mkdir(parents=True)
     artifacts.mkdir()
     manifest = payload(install, baseline['installed_headers'])
-    library = next(row for row in manifest if row['path'] == LIBRARY)
-    original = [row for row in baseline['frozen_inputs'] if row['path'] == (install/LIBRARY).as_posix()]
+    library = next(row for row in manifest if row['path'] == CURRENT.library)
+    original = [row for row in baseline['frozen_inputs'] if row['path'] == (install/CURRENT.library).as_posix()]
     require(len(original) == 1 and all(library[k] == original[0][k] for k in ('bytes', 'sha256')),
             'Installed static archive changed since the native SDK test')
-    require(sha(install/NOTICE) == sha(ROOT/'LICENSE'), 'Installed license differs from source')
+    require(sha(install/CURRENT.notice) == sha(ROOT/'LICENSE'), 'Installed license differs from source')
     package = artifacts/f'GraphicsSDK-macos-metal-{arch}.zip'
     package_zip(install, package, manifest)
     save(out/'payload.json', manifest)
-    shutil.copytree(install/CONFIG, out/'package-config')
-    shutil.copyfile(install/NOTICE, out/'LICENSE')
+    (out/'package-config').mkdir()
+    for config in CURRENT.configs:
+        shutil.copyfile(install/config, out/'package-config'/pathlib.PurePosixPath(config).name)
+    shutil.copyfile(install/CURRENT.notice, out/'LICENSE')
     compiler = (evidence/'availability/core/commands/compiler-path.stdout').read_text().strip()
     env = {k:v for k,v in os.environ.items() if not k.startswith(('DYLD_', 'LD_', 'GFX_', 'MTL_', 'METAL_', 'CMAKE_'))
            and k not in ('CC','CXX','CFLAGS','CXXFLAGS','CPPFLAGS','LDFLAGS','SDKROOT','CPATH','CPLUS_INCLUDE_PATH','LIBRARY_PATH')}
@@ -238,9 +263,9 @@ def run(evidence, out):
         shutil.copyfile(ROOT/'tests/MetalGraphicsTests.cpp', src/'Consumer.cpp')
         shutil.copyfile(ROOT/'tests/fixtures/metal/graphics.metal', src/'graphics.metal')
         shutil.copytree(src, out/'consumer-source')
-        call('package-arch', ['lipo','-archs',extracted/LIBRARY], work)
-        call('archive-members', ['ar','-t',extracted/LIBRARY], work)
-        call('sdk-deps', ['ninja','-t','deps',*('CMakeFiles/GraphicsSDKCore.dir/'+p+'.o' for p in SDK_UNITS)], sdk_build)
+        call('package-arch', ['lipo','-archs',extracted/CURRENT.library], work)
+        call('archive-members', ['ar','-t',extracted/CURRENT.library], work)
+        call('sdk-deps', ['ninja','-t','deps',*(f'CMakeFiles/{CURRENT.name}Core.dir/{p}.o' for p in SDK_UNITS)], sdk_build)
         flags = ['-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DCMAKE_CXX_COMPILER='+compiler,'-DCMAKE_OSX_ARCHITECTURES='+arch,
                  '-DCMAKE_OSX_SYSROOT='+sysroot,'-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG','-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
         call('empty-prefix', ['cmake','-S',src,'-B',work/'negative',*flags,'-DPACKAGE_ROOT='+str(work/'missing'),

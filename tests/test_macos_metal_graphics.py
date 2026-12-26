@@ -53,6 +53,23 @@ class MetalGraphics(unittest.TestCase):
         b.graph(rows,'/src','arm64','/SDK',4)
         with self.assertRaises(ValueError):b.graph(rows[:-1],'/src','arm64','/SDK',4)
 
+    def test_graphoryta_builds_require_the_compat_ctest_unit_and_renamed_define(self):
+        names=b.suite(4,True);self.assertEqual(names-b.suite(4,False),{'graphoryta_compat_contracts'});self.assertEqual(len(names),16)
+        xml='<testsuite>'+''.join(f'<testcase name="{n}" status="run" time=".1"/>' for n in sorted(names))+'</testsuite>';b.junit(xml,4,True)
+        with self.assertRaises(ValueError):b.junit(xml,4)
+        with self.assertRaises(ValueError):b.junit(xml.replace('graphoryta_compat_contracts','core_contracts'),4,True)
+        rows=[]
+        for name in (*b.UNITS_V4,'tests/GraphorytaCompatTests.cpp'):
+            command='/clang++ -arch arm64 -isysroot /SDK -O2 -DNDEBUG -std=c++23 '
+            if name.startswith('src/'):command+='-DGRAPHORYTA_HAS_METAL=1 '
+            if name.endswith('/metal/Metal.cpp'):command+='-x objective-c++ -fobjc-arc '
+            rows.append(dict(file='/src/'+name,command=command+'-c /src/'+name))
+        b.graph(rows,'/src','arm64','/SDK',4,True)
+        with self.assertRaises(ValueError):b.graph(rows[:-1],'/src','arm64','/SDK',4,True)
+        for define in ('-DGFX_HAS_METAL=1','-DGRAPHORYTA_HAS_VULKAN=1'):
+            bad=[dict(r,command=r['command'].replace('-DGRAPHORYTA_HAS_METAL=1',define)) for r in rows]
+            with self.subTest(define=define),self.assertRaises(ValueError):b.graph(bad,'/src','arm64','/SDK',4,True)
+
     def test_legacy_scopes_stay_without_draw_acceptance(self):
         self.assertFalse(b.SCOPE_V3['draw_executed']);self.assertTrue(b.SCOPE_V4['draw_executed']);self.assertEqual(len(b.OWN_V4),14)
         for k in ('physical_GPU_accepted','native_validation_accepted','performance_accepted','P4_MTL_05_completed'):self.assertIs(b.SCOPE_V4[k],False)

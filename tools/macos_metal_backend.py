@@ -30,6 +30,7 @@ OWN_V3=(*OWN_V2,'tests/MetalTextureTests.cpp','tools/macos_metal_textures.py')
 UNITS_V3=(*UNITS_V2,'tests/MetalTextureTests.cpp')
 OWN_V4=(*OWN_V3,'src/backends/metal/MetalGraphics.hpp','tests/MetalGraphicsTests.cpp','tests/fixtures/metal/graphics.metal','tools/macos_metal_graphics.py')
 UNITS_V4=(*UNITS_V3,'tests/MetalGraphicsTests.cpp')
+METAL_TESTS=('metal_submission_contracts','metal_buffer_contracts','metal_texture_pass_contracts','metal_graphics_contracts')
 SIZES=(1,2,3,4,5,7,257,259,4096,65539,1048579)
 SCOPE=dict(SDK_Metal_submission_executed=True,resource_or_draw_executed=False,native_error_injected=False,
     native_validation_accepted=False,physical_GPU_accepted=False,performance_accepted=False,
@@ -69,24 +70,31 @@ def payloads(folder):
     return total
 
 
-def junit(data,version=1):
+def suite(version,graphoryta):
+    return set(core.CURRENT_TESTS if graphoryta else core.TESTS)|set(METAL_TESTS[:version])
+
+
+def junit(data,version=1,graphoryta=False):
     root=ET.fromstring(data);rows=list(root.iter('testcase'))
     names=[r.get('name') for r in rows]
-    wanted=set(core.TESTS)|{'metal_submission_contracts'}|({'metal_buffer_contracts'} if version>=2 else set())|({'metal_texture_pass_contracts'} if version>=3 else set())|({'metal_graphics_contracts'} if version==4 else set())
+    wanted=suite(version,graphoryta)
     require(len(rows)==len(wanted) and set(names)==wanted,'Missing/extra Metal/CPU CTests')
     for row in rows:
         duration=float(row.get('time','nan'))
         require(row.get('status')=='run' and math.isfinite(duration) and duration>=0 and not any(row.find(n) is not None for n in ('failure','error','skipped')),'Failed/skipped Metal/CPU CTest')
 
 
-def graph(rows,source,arch,sdk,version=1):
+def graph(rows,source,arch,sdk,version=1,graphoryta=False):
     units={1:UNITS,2:UNITS_V2,3:UNITS_V3,4:UNITS_V4}[version]
+    if graphoryta:units=(*units,*(f'tests/{core.CURRENT_TESTS[n]}.cpp' for n in core.CURRENT_TESTS if n not in core.TESTS))
+    metal='-DGRAPHORYTA_HAS_METAL=1' if graphoryta else '-DGFX_HAS_METAL=1'
+    foreign=('-DGFX_HAS_VULKAN','-DGFX_HAS_D3D12','-DGRAPHORYTA_HAS_VULKAN','-DGRAPHORYTA_HAS_D3D12','-flto')
     require(len(rows)==len(units) and {r['file'] for r in rows}=={source+'/'+n for n in units},'Metal build compiler graph differs')
     for row in rows:
         args=shlex.split(row['command']);backend=row['file'].startswith(source+'/src/')
         require('-arch' in args and args[args.index('-arch')+1]==arch and '-isysroot' in args and args[args.index('-isysroot')+1]==sdk,'Metal build architecture/SDK differs')
         require('-O2' in args and '-DNDEBUG' in args and ('-std=c++23' in args or not backend and '-std=gnu++23' in args),'Metal build optimization/C++23 differs')
-        require(('-DGFX_HAS_METAL=1' in args)==backend and not any(v.startswith(('-DGFX_HAS_VULKAN','-DGFX_HAS_D3D12','-flto')) or v in ('-O0','-O1','-O3','-Os','-Ofast') for v in args),'Metal backend/optimization flags differ')
+        require((metal in args)==backend and not any(v.startswith(foreign) or v in ('-O0','-O1','-O3','-Os','-Ofast') for v in args),'Metal backend/optimization flags differ')
         if row['file'].endswith('/src/backends/metal/Metal.cpp'):
             require('-fobjc-arc' in args and '-x' in args and args[args.index('-x')+1]=='objective-c++','Private Metal unit is not ARC Objective-C++')
 
@@ -138,10 +146,10 @@ def check(folder,python=None,live=False):
             value=read(folder/(name+'.json'));graphics.result(value,r['SDK_source_fingerprint'])
             require(value==json.loads((folder/'commands'/(name+'.stdout')).read_text()),'Raw/parsed graphics output differs')
             require(graphics.payloads(folder/(name+'-payloads'))==value['verified_bytes'],'Graphics verified byte count differs')
-    junit((folder/'tests.xml').read_bytes(),version)
-    graph(read(folder/'sdk-commands.json'),base['source_directory'],r['architecture'],base['sdk_path'],version)
-    c=cache(folder/'sdk-cache.txt')
-    require(c['GFX_ENABLE_METAL']=='ON' and all(c[k]=='OFF' for k in ('GFX_ENABLE_D3D12','GFX_ENABLE_VULKAN','GFX_BUILD_EXAMPLES')) and c['GFX_BUILD_TESTS']=='ON','Metal test build policy differs')
+    c=cache(folder/'sdk-cache.txt');graphoryta='GRAPHORYTA_ENABLE_METAL' in c;option='GRAPHORYTA_' if graphoryta else 'GFX_'
+    junit((folder/'tests.xml').read_bytes(),version,graphoryta)
+    graph(read(folder/'sdk-commands.json'),base['source_directory'],r['architecture'],base['sdk_path'],version,graphoryta)
+    require(c[option+'ENABLE_METAL']=='ON' and all(c[option+k]=='OFF' for k in ('ENABLE_D3D12','ENABLE_VULKAN','BUILD_EXAMPLES')) and c[option+'BUILD_TESTS']=='ON','Metal test build policy differs')
     for prefix in ('sdk','consumer'):
         c=cache(folder/(prefix+'-cache.txt'))
         core.exact(c,dict(CMAKE_BUILD_TYPE='Release',CMAKE_OSX_ARCHITECTURES=r['architecture'],CMAKE_OSX_SYSROOT=base['sdk_path'],CMAKE_CXX_FLAGS_RELEASE='-O2 -DNDEBUG',CMAKE_INTERPROCEDURAL_OPTIMIZATION='OFF',CMAKE_UNITY_BUILD='OFF'))
@@ -170,7 +178,7 @@ def check(folder,python=None,live=False):
         require(tested['tools/macos_metal_backend.py']==next(x['sha256'] for x in r['source_inputs'] if x['path']=='tools/macos_metal_backend.py'),'Executed/tested Metal runner differs')
         if version>=3:require(tested['tools/macos_metal_textures.py']==next(x['sha256'] for x in r['source_inputs'] if x['path']=='tools/macos_metal_textures.py'),'Executed/tested texture checker differs')
         if version==4:require(tested['tools/macos_metal_graphics.py']==next(x['sha256'] for x in r['source_inputs'] if x['path']=='tools/macos_metal_graphics.py'),'Executed/tested graphics checker differs')
-    value=dict(architecture=r['architecture'],registry_ids=ids,CPU_CTests=11,Metal_CTests=version,native_and_installed_submissions=201,
+    value=dict(architecture=r['architecture'],registry_ids=ids,CPU_CTests=len(suite(0,graphoryta)),Metal_CTests=version,native_and_installed_submissions=201,
         installed_consumer_passed=True,Python_contracts=count,**scope)
     if version>=2:
         value['marker_contract_submissions']=value.pop('native_and_installed_submissions')
@@ -207,16 +215,16 @@ def run(a):
     flags=['-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DCMAKE_CXX_COMPILER='+compiler,'-DCMAKE_OSX_ARCHITECTURES='+base['architecture'],'-DCMAKE_OSX_SYSROOT='+base['sdk_path'],
         '-DCMAKE_CXX_FLAGS=','-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG','-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF','-DCMAKE_UNITY_BUILD=OFF','-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
     call('configure',['cmake','-S',ROOT,'-B',build,*flags,'-DCMAKE_OBJCXX_COMPILER='+compiler,'-DCMAKE_OBJCXX_FLAGS=','-DCMAKE_OBJCXX_FLAGS_RELEASE=-O2 -DNDEBUG',
-        '-DCMAKE_INSTALL_PREFIX='+str(install),'-DCMAKE_INSTALL_LIBDIR=lib','-DGFX_ENABLE_METAL=ON','-DGFX_ENABLE_D3D12=OFF','-DGFX_ENABLE_VULKAN=OFF','-DGFX_BUILD_EXAMPLES=OFF','-DGFX_BUILD_TESTS=ON'])
+        '-DCMAKE_INSTALL_PREFIX='+str(install),'-DCMAKE_INSTALL_LIBDIR=lib','-DGRAPHORYTA_ENABLE_METAL=ON','-DGRAPHORYTA_ENABLE_D3D12=OFF','-DGRAPHORYTA_ENABLE_VULKAN=OFF','-DGRAPHORYTA_BUILD_EXAMPLES=OFF','-DGRAPHORYTA_BUILD_TESTS=ON'])
     call('build',['cmake','--build',build,'--parallel','3','--verbose'])
     listing=json.loads(call('list-tests',['ctest','--test-dir',build,'--show-only=json-v1']))
-    require(len(listing['tests'])==15 and {t['name'] for t in listing['tests']}==set(core.TESTS)|{'metal_submission_contracts','metal_buffer_contracts','metal_texture_pass_contracts','metal_graphics_contracts'},'Unexpected Metal/CPU suite')
+    wanted=suite(4,True);require(len(listing['tests'])==len(wanted) and {t['name'] for t in listing['tests']}==wanted,'Unexpected Metal/CPU suite')
     call('ctest',['ctest','--test-dir',build,'--output-on-failure','--no-tests=error','--timeout','120','--output-junit',out/'tests.xml'])
     fp=base['SDK_source_fingerprint'];save(out/'native.json',json.loads(call('native',[build/'gfx_metal_tests',fp])))
     save(out/'buffer-native.json',json.loads(call('buffer-native',[build/'gfx_metal_buffer_tests',fp,out/'buffer-native-payloads'])))
     save(out/'texture-native.json',json.loads(call('texture-native',[build/'gfx_metal_texture_tests',fp,out/'texture-native-payloads'])))
     save(out/'graphics-native.json',json.loads(call('graphics-native',[build/'gfx_metal_graphics_tests',ROOT/'tests/fixtures/metal/graphics.metal',fp,out/'graphics-native-payloads'])))
-    call('install',['cmake','--install',build]);call('library-arch',['lipo','-archs',install/'lib/libGraphicsSDKCore.a'])
+    call('install',['cmake','--install',build]);call('library-arch',['lipo','-archs',install/'lib/libGraphorytaCore.a'])
     call('consumer-configure',['cmake','-S',ROOT/'tests/macos_metal_consumer','-B',consumer,*flags,'-DCMAKE_PREFIX_PATH='+str(install)])
     call('consumer-build',['cmake','--build',consumer,'--verbose']);call('consumer-arch',['lipo','-archs',consumer/'macos_metal_consumer'])
     save(out/'consumer.json',json.loads(call('consumer',[consumer/'macos_metal_consumer',fp])))
@@ -229,7 +237,7 @@ def run(a):
     for name,path in (('sdk',build),('consumer',consumer)):
         for source,target in (('CMakeCache.txt','cache.txt'),('compile_commands.json','commands.json')):(out/(name+'-'+target)).write_bytes((path/source).read_bytes())
     headers=[dict(path=p.relative_to(install/'include').as_posix(),sha256=sha(p)) for p in sorted((install/'include').rglob('*.hpp'))]
-    frozen += [record(p) for p in (build/'CMakeCache.txt',build/'compile_commands.json',consumer/'CMakeCache.txt',consumer/'compile_commands.json',build/'gfx_metal_tests',build/'gfx_metal_buffer_tests',install/'lib/libGraphicsSDKCore.a',consumer/'macos_metal_consumer',consumer/'macos_metal_buffer_consumer',*(install/'include').rglob('*.hpp'))]
+    frozen += [record(p) for p in (build/'CMakeCache.txt',build/'compile_commands.json',consumer/'CMakeCache.txt',consumer/'compile_commands.json',build/'gfx_metal_tests',build/'gfx_metal_buffer_tests',install/'lib/libGraphorytaCore.a',consumer/'macos_metal_consumer',consumer/'macos_metal_buffer_consumer',*(install/'include').rglob('*.hpp'))]
     require(unchanged(frozen) and sdk_fingerprint(ROOT)==fp,'Source/build/install changed during Metal execution')
     frozen += [record(build/'gfx_metal_texture_tests'),record(consumer/'macos_metal_texture_consumer'),record(build/'gfx_metal_graphics_tests'),record(consumer/'macos_metal_graphics_consumer')]
     with zipfile.ZipFile(out/'source.zip','w',zipfile.ZIP_DEFLATED) as z:

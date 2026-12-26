@@ -12,21 +12,30 @@ import macos_metal_package as package
 
 class MetalPackage(unittest.TestCase):
     def test_zip_rejects_an_extra_vendor_binary_even_with_matching_outer_hash(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            manifest = []
-            for name in sorted(package.PAYLOAD_FILES):
-                path = root/name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(b'fixture')
-                manifest.append(dict(path=name, bytes=7, sha256=package.sha(path)))
-            archive = root/'sdk.zip'
-            package.package_zip(root, archive, manifest)
-            package.verify_zip(archive, manifest, package.sha(archive))
-            with zipfile.ZipFile(archive, 'a') as zip_file:
-                zip_file.writestr('lib/libLLGL.a', b'external')
-            with self.assertRaises(ValueError):
-                package.verify_zip(archive, manifest, package.sha(archive))
+        for layout in (package.LEGACY, package.CURRENT):
+            with self.subTest(layout=layout.name), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                manifest = []
+                for name in sorted(layout.files):
+                    path = root/name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b'fixture')
+                    manifest.append(dict(path=name, bytes=7, sha256=package.sha(path)))
+                archive = root/'sdk.zip'
+                package.package_zip(root, archive, manifest)
+                package.verify_zip(archive, manifest, package.sha(archive), layout)
+                with zipfile.ZipFile(archive, 'a') as zip_file:
+                    zip_file.writestr('lib/libLLGL.a', b'external')
+                with self.assertRaises(ValueError):
+                    package.verify_zip(archive, manifest, package.sha(archive), layout)
+
+    def test_layouts_match_the_sources_and_keep_released_packages_unchanged(self):
+        self.assertEqual(package.LEGACY.files, package.PAYLOAD_FILES)
+        include = package.ROOT/'include'
+        self.assertEqual({p.relative_to(include).as_posix() for p in include.rglob('*.hpp')}, set(package.CURRENT.headers))
+        for layout in (package.LEGACY, package.CURRENT):
+            names = [pathlib.PurePosixPath(p).name for p in layout.configs]
+            self.assertEqual(len(names), len(set(names)))  # Saved evidence stores the config files in one folder.
 
     def test_dependency_audit_allows_spaces_and_rejects_source_leakage(self):
         def deps(header):
@@ -46,14 +55,15 @@ class MetalPackage(unittest.TestCase):
             package.linker(text.replace(lib, '/repo/build/libGraphicsSDKCore.a'), lib, 'consumer.o', '/Xcode/SDK', '/tmp/build')
 
     def test_framework_export_cannot_capture_xcode_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = pathlib.Path(tmp)
-            for name in package.CONFIG_FILES:
-                (folder/name).write_text('', encoding='utf-8')
-            (folder/'GraphicsSDKTargets-release.cmake').write_text('${_IMPORT_PREFIX}/lib/libGraphicsSDKCore.a', encoding='utf-8')
-            targets = folder/'GraphicsSDKTargets.cmake'
-            targets.write_text('-framework Foundation;-framework QuartzCore;-framework Metal;-framework CoreGraphics', encoding='utf-8')
-            package.exports(folder)
-            targets.write_text('-framework Foundation;-framework QuartzCore;/Applications/Xcode.app/Metal.framework', encoding='utf-8')
-            with self.assertRaises(ValueError):
-                package.exports(folder)
+        for layout in (package.LEGACY, package.CURRENT):
+            with self.subTest(layout=layout.name), tempfile.TemporaryDirectory() as tmp:
+                folder = pathlib.Path(tmp)
+                for config in layout.configs:
+                    (folder/pathlib.PurePosixPath(config).name).write_text('', encoding='utf-8')
+                (folder/f'{layout.name}Targets-release.cmake').write_text('${_IMPORT_PREFIX}/'+layout.library, encoding='utf-8')
+                targets = folder/f'{layout.name}Targets.cmake'
+                targets.write_text('-framework Foundation;-framework QuartzCore;-framework Metal;-framework CoreGraphics', encoding='utf-8')
+                package.exports(folder, layout)
+                targets.write_text('-framework Foundation;-framework QuartzCore;/Applications/Xcode.app/Metal.framework', encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    package.exports(folder, layout)

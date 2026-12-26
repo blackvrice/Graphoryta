@@ -139,7 +139,7 @@ extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInst
 extern "C" int gfxSurfaceSnapshot(surfaceprobe::Snapshot* out,unsigned size){if(!out||size!=sizeof(*out))return 0;std::lock_guard lock(mutex);*out=totals;return 1;}
 #ifdef GFX_LIFETIME_OBSERVER
 extern "C" int gfxLifetimeControl(unsigned operation){return lifetimeControl(operation);}
-extern "C" int gfxLifetimeSnapshot(lifetimeprobe::Snapshot* out,unsigned size){if(!out||size!=sizeof(*out))return 0;std::lock_guard lock(mutex);*out=lifetime;return 1;}
+extern "C" int gfxLifetimeSnapshot(lifetimeprobe::Snapshot* out,unsigned size){if(!out||size!=sizeof(*out))return 0;*out=lifetimeSnapshot();return 1;}
 #endif
 #ifdef GFX_RESIZE_OBSERVER
 extern "C" int gfxResizeControl(unsigned operation){return resizeControl(operation);}

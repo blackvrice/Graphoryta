@@ -63,7 +63,7 @@ def main():
             native=[str(args.binary.resolve()),'--proxy',str(args.proxy.resolve())]+(['--validation'] if validation else [])
             native_stderr=args.output/(name+'.stderr')
             if validation:native=[sys.executable,'-c',DIAGNOSTIC_WRAPPER,str(native_stderr.resolve()),*native]
-            command=['xvfb-run','-a','-s','-screen 0 800x600x24',*native]
+            command=['xvfb-run','-a','-s','-screen 0 800x600x24 -noreset',*native]
             child=subprocess.run(command,cwd=ROOT,env=child_env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180)
             (args.output/(name+'.stdout')).write_bytes(child.stdout)
             if validation:(args.output/(name+'.wrapper.stderr')).write_bytes(child.stderr)

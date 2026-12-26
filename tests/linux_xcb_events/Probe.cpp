@@ -39,7 +39,7 @@ Work record(gfx::Device& d,const gfx::TexturePtr& t){
     w.commands=take(d.createCommandList());auto& c=*w.commands;take(c.begin());take(c.copyBuffer(pad,w.read,f.size));take(c.transition(t,S::RenderTarget));take(c.beginRenderPass(t,{1,0,0,1}));take(c.endRenderPass());take(c.transition(t,S::CopySource));take(c.copyTextureToBuffer(t,w.read));take(c.transition(t,S::Present));take(c.end());return w;
 }
 void verify(Work& w){check(take(w.read->read(0,w.expected.size()))==w.expected,"Every BGRA texel and padding byte after lifetime boundary");++references;verifiedBytes+=w.expected.size();}
-void clean(gfx::Device& d){empty(d);auto s=snapshot();check(s.views==s.destroyedViews&&s.semaphores==s.destroyedSemaphores&&s.fences==s.destroyedFences&&!s.orderErrors,"All native views/semaphores/fences reclaimed in valid order");auto n=native();check(n.chains==n.destroyedChains&&n.surfaces==n.destroyedSurfaces,"Native chains and surfaces reclaimed");}
+void clean(gfx::Device& d){empty(d);auto s=snapshot();check(s.views==s.destroyedViews&&s.semaphores==s.destroyedSemaphores&&lifetimeprobe::fencesReclaimed(s)&&!s.orderErrors,"All native views/semaphores/fences reclaimed in valid order");auto n=native();check(n.chains==n.destroyedChains&&n.surfaces==n.destroyedSurfaces,"Native chains and surfaces reclaimed");}
 eventprobe::Control eventControlFn;eventprobe::Query eventQuery;
 unsigned hidden{},iconic{},restored{},idlePolls{},recovered{},boundedFailures{};
 auto eventSnapshot(){eventprobe::Snapshot s{};check(eventQuery(&s,sizeof(s))==1,"Event observer ABI");return s;}

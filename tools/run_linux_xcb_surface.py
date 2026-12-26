@@ -48,7 +48,7 @@ def main():
         cases=[('normal',0,False,False),('missing-extension',1,False,False),('surface-queue-rejected',2,False,False),('visual-queue-rejected',3,False,False),('missing-procedure',4,False,False),('surface-lost',5,False,False),('headless',0,False,True),('disabled',0,True,False)]
         for name,mode,disabled,headless in cases:
             command=[str((args.disabled_binary if disabled else args.binary).resolve()),'--proxy',str(args.proxy.resolve())]+(['--disabled'] if disabled else [])+(['--headless'] if headless else [])
-            if not headless:command=['xvfb-run','-a','-s','-screen 0 800x600x24',*command]
+            if not headless:command=['xvfb-run','-a','-s','-screen 0 800x600x24 -noreset',*command]
             env={**base,'GFX_SURFACE_CONTROL':str(mode)}
             if headless:env['DISPLAY']=':65533'
             child=subprocess.run(command,cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=90)

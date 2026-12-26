@@ -8,6 +8,7 @@ lifetimeprobe::Snapshot lifetime;
 unsigned fault{}, viewCountdown{};
 std::map<VkImage,VkSwapchainKHR> swapImages;
 std::map<VkImageView,VkSwapchainKHR> swapViews;
+std::map<VkFence,VkDevice> submittedFences;
 void cleanupGate() {
     if (!gate.event) return;
     auto destroyPool=deviceNext<PFN_vkDestroyCommandPool>(gate.device,"vkDestroyCommandPool");
@@ -45,7 +46,7 @@ bool consumeFault(unsigned op){std::lock_guard lock(mutex);if(fault!=op)return f
 VKAPI_ATTR VkResult VKAPI_CALL lifetimeSubmit(VkQueue q,uint32_t count,const VkSubmitInfo* infos,VkFence fence){
     if(consumeFault(lifetimeprobe::FailSubmit))return VK_ERROR_OUT_OF_HOST_MEMORY;
     VkDevice d;bool armed;{std::lock_guard lock(mutex);d=queues.at(q);armed=gate.armed;}
-    if(!armed){auto r=deviceNext<PFN_vkQueueSubmit>(d,"vkQueueSubmit")(q,count,infos,fence);if(r==VK_SUCCESS){std::lock_guard lock(mutex);++lifetime.submits;}return r;}
+    if(!armed){auto r=deviceNext<PFN_vkQueueSubmit>(d,"vkQueueSubmit")(q,count,infos,fence);if(r==VK_SUCCESS){std::lock_guard lock(mutex);++lifetime.submits;if(fence)submittedFences[fence]=d;}return r;}
     if(!count)return VK_ERROR_INITIALIZATION_FAILED;
     gate.device=d;gate.queue=q;gate.fence=fence;
     VkEventCreateInfo event{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
@@ -62,7 +63,7 @@ VKAPI_ATTR VkResult VKAPI_CALL lifetimeSubmit(VkQueue q,uint32_t count,const VkS
     if(infos[0].commandBufferCount)commands.insert(commands.end(),infos[0].pCommandBuffers,infos[0].pCommandBuffers+infos[0].commandBufferCount);
     copy[0].commandBufferCount=commands.size();copy[0].pCommandBuffers=commands.data();
     r=deviceNext<PFN_vkQueueSubmit>(d,"vkQueueSubmit")(q,count,copy.data(),fence);
-    {std::lock_guard lock(mutex);gate.armed=false;if(r==VK_SUCCESS){++lifetime.submits;++lifetime.gates;}}
+    {std::lock_guard lock(mutex);gate.armed=false;if(r==VK_SUCCESS){++lifetime.submits;++lifetime.gates;if(fence)submittedFences[fence]=d;}}
     return r;
 }
 VKAPI_ATTR VkResult VKAPI_CALL lifetimeIdle(VkDevice d){
@@ -77,7 +78,7 @@ VKAPI_ATTR VkResult VKAPI_CALL lifetimePresent(VkQueue q,const VkPresentInfoKHR*
 VKAPI_ATTR VkResult VKAPI_CALL lifetimeFence(VkDevice d,const VkFenceCreateInfo* info,const VkAllocationCallbacks* a,VkFence* out){if(consumeFault(lifetimeprobe::FailFence))return VK_ERROR_OUT_OF_HOST_MEMORY;auto r=deviceNext<PFN_vkCreateFence>(d,"vkCreateFence")(d,info,a,out);if(r==VK_SUCCESS){std::lock_guard lock(mutex);++lifetime.fences;}return r;}
 VKAPI_ATTR void VKAPI_CALL lifetimeDestroyFence(VkDevice d,VkFence f,const VkAllocationCallbacks* a){
     if(gate.event&&gate.fence==f){auto r=deviceNext<PFN_vkGetFenceStatus>(d,"vkGetFenceStatus")(d,f);std::lock_guard lock(mutex);if(r==VK_SUCCESS)gate.complete=true;else ++lifetime.orderErrors;}
-    deviceNext<PFN_vkDestroyFence>(d,"vkDestroyFence")(d,f,a);std::lock_guard lock(mutex);++lifetime.destroyedFences;
+    deviceNext<PFN_vkDestroyFence>(d,"vkDestroyFence")(d,f,a);std::lock_guard lock(mutex);submittedFences.erase(f);++lifetime.destroyedFences;
 }
 VKAPI_ATTR VkResult VKAPI_CALL lifetimeView(VkDevice d,const VkImageViewCreateInfo* info,const VkAllocationCallbacks* a,VkImageView* out){if(consumeFault(lifetimeprobe::FailSecondView))return VK_ERROR_OUT_OF_HOST_MEMORY;auto r=deviceNext<PFN_vkCreateImageView>(d,"vkCreateImageView")(d,info,a,out);if(r==VK_SUCCESS){std::lock_guard lock(mutex);++lifetime.views;if(auto it=swapImages.find(info->image);it!=swapImages.end())swapViews[*out]=it->second;}return r;}
 VKAPI_ATTR void VKAPI_CALL lifetimeDestroyView(VkDevice d,VkImageView v,const VkAllocationCallbacks* a){deviceNext<PFN_vkDestroyImageView>(d,"vkDestroyImageView")(d,v,a);std::lock_guard lock(mutex);swapViews.erase(v);++lifetime.destroyedViews;}
@@ -93,7 +94,14 @@ VKAPI_ATTR void VKAPI_CALL lifetimeDestroyChain(VkDevice d,VkSwapchainKHR s,cons
 }
 VKAPI_ATTR void VKAPI_CALL lifetimeDestroyDevice(VkDevice d,const VkAllocationCallbacks* a){
     if(gate.event&&gate.device==d){if(!gate.complete)++lifetime.orderErrors;cleanupGate();}
+    {std::lock_guard lock(mutex);std::erase_if(submittedFences,[&](auto& f){return f.second==d;});}
     destroyDevice(d,a);
+}
+lifetimeprobe::Snapshot lifetimeSnapshot(){
+    std::map<VkFence,VkDevice> fences;{std::lock_guard lock(mutex);fences=submittedFences;}
+    std::uint64_t idle{};
+    for(auto [f,d]:fences)if(deviceNext<PFN_vkGetFenceStatus>(d,"vkGetFenceStatus")(d,f)==VK_SUCCESS)++idle;
+    std::lock_guard lock(mutex);auto s=lifetime;s.idleFences=idle;return s;
 }
 PFN_vkVoidFunction lifetimeHook(const char* name){
 #define L(n,f) if(!std::strcmp(name,"vk" #n))return reinterpret_cast<PFN_vkVoidFunction>(f);

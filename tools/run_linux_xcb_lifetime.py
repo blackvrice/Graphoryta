@@ -47,7 +47,7 @@ def main():
         env.update(VK_DRIVER_FILES=str(args.icd.resolve()),VK_LOADER_LAYERS_DISABLE='~implicit~',VK_LAYER_PATH=str((args.validation_dir or empty).resolve()),VK_LAYER_SETTINGS_PATH=str(empty.resolve()),LP_NUM_THREADS='2',GFX_SURFACE_CONTROL='0',GFX_SURFACE_REAL_LOADER=str(pathlib.Path('/usr/lib/x86_64-linux-gnu/libvulkan.so.1').resolve()),LD_LIBRARY_PATH=str(args.proxy.parent.resolve()))
         validation=bool(args.validation_dir);native=[str(args.binary.resolve()),'--proxy',str(args.proxy.resolve())]+(['--validation'] if validation else []);stderr=args.output/'native.stderr'
         if validation:native=[sys.executable,'-c',DIAGNOSTIC_WRAPPER,str(stderr.resolve()),*native]
-        command=['xvfb-run','-a','-s','-screen 0 800x600x24',*native];receipt.update(command=command,environment={k:v for k,v in env.items() if k.startswith(('VK_','LD_','GFX_SURFACE_'))});save()
+        command=['xvfb-run','-a','-s','-screen 0 800x600x24 -noreset',*native];receipt.update(command=command,environment={k:v for k,v in env.items() if k.startswith(('VK_','LD_','GFX_SURFACE_'))});save()
         child=subprocess.run(command,cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180)
         (args.output/'native.stdout').write_bytes(child.stdout)
         (args.output/('wrapper.stderr' if validation else 'native.stderr')).write_bytes(child.stderr)

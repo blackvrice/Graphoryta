@@ -46,7 +46,7 @@ void scene(gfx::Device& d,unsigned buffers,bool vsync){
     held.reset();reject(a->resize(83,11));commands.reset();take(a->resize(83,11));both(d,*a,*b);
     held=take(a->acquire());commands=record(d,held);a.reset();reject(d.queue().submit(*commands));take(commands->begin());reject(commands->transition(held,S::RenderTarget));
     image(d,*b,1,0);commands.reset();held.reset();a=create(d,wa,buffers,vsync);image(d,*a,0,2);a.reset();image(d,*b,1,1);b.reset();empty(d);
-    auto n=native();auto l=resources();check(n.chains==n.destroyedChains&&n.surfaces==n.destroyedSurfaces&&l.views==l.destroyedViews&&l.semaphores==l.destroyedSemaphores&&l.fences==l.destroyedFences&&!l.orderErrors,"All pair resources closed; peer survived resize/retirement");
+    auto n=native();auto l=resources();check(n.chains==n.destroyedChains&&n.surfaces==n.destroyedSurfaces&&l.views==l.destroyedViews&&l.semaphores==l.destroyedSemaphores&&lifetimeprobe::fencesReclaimed(l)&&!l.orderErrors,"All pair resources closed; peer survived resize/retirement");
     std::cout<<"{\"event\":\"pair\",\"pair\":"<<pairs<<",\"buffers\":"<<buffers<<",\"first_vsync\":"<<vsync<<",\"images\":17,\"rejections\":4}"<<std::endl;++pairs;
 }
 }

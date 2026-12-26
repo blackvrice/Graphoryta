@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 
 from linux_comparison import cache, read, require, sha
-from macos_metal_package import CONFIG, LIBRARY, OBJECTS, check
+from macos_metal_package import OBJECTS, check, layout_of
 
 
 CPU_TYPES = {'arm64': 0x0100000C, 'x86_64': 0x01000007}
@@ -21,8 +21,6 @@ MACH_HEADER_SIZE = 32
 MH_MAGIC_64 = 0xFEEDFACF
 MH_OBJECT = 1
 MANIFEST = 'manifest.json'
-VERSION_FILE = CONFIG + 'GraphicsSDKConfigVersion.cmake'
-VERSION_HEADER = 'include/graphics/Backend.hpp'
 
 
 def archive_objects(data, arch):
@@ -87,27 +85,30 @@ def package_version(config):
     return versions[0]
 
 
-def candidate_name(version, arch, receipt):
+def candidate_name(layout, version, arch, receipt):
     source = receipt['source_commit'][:12]
     digest = receipt['zip_sha256'][:12]
-    return f'GraphicsSDK-{version}-macos-{arch}-metal-release-{source}-{digest}.zip'
+    return f'{layout.name}-{version}-macos-{arch}-metal-release-{source}-{digest}.zip'
 
 
 def inspect_package(arch, audit, receipt_hash, archive, output):
     receipt = pin_receipt(audit, receipt_hash, arch)
-    config = audit / 'package-config' / pathlib.PurePosixPath(VERSION_FILE).name
-    version = package_version(config.read_text(encoding='utf-8'))
-    name = candidate_name(version, arch, receipt)
+    layout = layout_of(receipt['payload'])
+    configs = [audit / 'package-config' / pathlib.PurePosixPath(path).name for path in layout.version_files]
+    versions = {package_version(config.read_text(encoding='utf-8')) for config in configs}
+    require(len(versions) == 1, 'CMake package versions differ')
+    version = versions.pop()
+    name = candidate_name(layout, version, arch, receipt)
     if archive is None:
         archive = output / name
     require(archive.is_file() and not archive.is_symlink(), f'Missing {arch} SDK ZIP')
     require(cache(audit / 'consumer-cache.txt')['CMAKE_BUILD_TYPE'] == 'Release', 'Expected a Release consumer')
     native = check(audit, archive)
     with zipfile.ZipFile(archive) as package:
-        header = package.read(VERSION_HEADER).decode('utf-8')
+        header = package.read(layout.version_header).decode('utf-8')
         versions = re.findall(r'^inline constexpr std::string_view version = "([^"]+)";$', header, re.MULTILINE)
         require(versions == [version], 'Public SDK version differs from the CMake package version')
-        objects = archive_objects(package.read(LIBRARY), arch)
+        objects = archive_objects(package.read(layout.library), arch)
     identity = dict(version=version, source_commit=receipt['source_commit'], github_run_id=receipt['github_run_id'],
                     SDK_source_fingerprint=receipt['SDK_source_fingerprint'])
     record = dict(package=dict(name=name, bytes=archive.stat().st_size, sha256=receipt['zip_sha256']),

@@ -32,6 +32,22 @@ SDK 지문 `8d6659e4464b47b810ca89a0b492946421c3b19d748962a20f4733cd4dad8c16`에
 물리 Mac GPU·실제 표시·성능, 최소 macOS 버전 및 최종 지원 구성은 수용 대상에
 남아 있다. `P7-PKG-04`에서 승인된 구성에 후보와 실행 근거를 연결한다.
 
+## Graphoryta 이름의 패키지
+
+위 표와 아래 명령은 `0.0.1` 후보의 기록이다. 이름이 바뀐 뒤의 SDK ZIP도 같은 명령으로
+묶고 검증한다. 도구는 receipt의 파일 목록으로 두 구성을 구분한다.
+
+| 항목 | GraphicsSDK 구성 | Graphoryta 구성 |
+| --- | --- | --- |
+| 정적 아카이브 | `lib/libGraphicsSDKCore.a` | `lib/libGraphorytaCore.a` |
+| 공개 헤더 | 13개 | 27개 (`graphoryta/` 14개, 호환용 `graphics/` 13개) |
+| CMake 파일 | 4개 | 7개 (Graphoryta 5개, 호환용 GraphicsSDK 2개) |
+| 버전 헤더 | `include/graphics/Backend.hpp` | `include/graphoryta/Backend.hpp` |
+| 전체 파일 | 19개 | 36개 |
+| 후보 이름 | `GraphicsSDK-<버전>-macos-…` | `Graphoryta-<버전>-macos-…` |
+
+Graphoryta 구성에서는 두 CMake 패키지의 버전도 서로 같아야 한다.
+
 ## 재현
 
 저장소 루트에서 실행한다. GitHub Actions 원본 아티팩트의 보관 기간은 14일이다.

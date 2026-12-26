@@ -34,6 +34,7 @@ class Layout:
     name: str
     library: str
     notice: str
+    version_header: str
     configs: tuple
     headers: frozenset
 
@@ -41,10 +42,14 @@ class Layout:
     def files(self):
         return {self.library, self.notice, *self.configs, *('include/'+h for h in self.headers)}
 
+    @property
+    def version_files(self):
+        return tuple(p for p in self.configs if p.endswith('ConfigVersion.cmake'))
+
 
 # Saved evidence and the 0.0.1 candidates keep the GraphicsSDK layout; new packages use Graphoryta plus its compatibility config.
-LEGACY = Layout('GraphicsSDK', LIBRARY, NOTICE, tuple(CONFIG+p for p in CONFIG_FILES), frozenset(HEADERS))
-CURRENT = Layout('Graphoryta', 'lib/libGraphorytaCore.a', 'share/Graphoryta/LICENSE',
+LEGACY = Layout('GraphicsSDK', LIBRARY, NOTICE, 'include/graphics/Backend.hpp', tuple(CONFIG+p for p in CONFIG_FILES), frozenset(HEADERS))
+CURRENT = Layout('Graphoryta', 'lib/libGraphorytaCore.a', 'share/Graphoryta/LICENSE', 'include/graphoryta/Backend.hpp',
                  (*(f'lib/cmake/Graphoryta/Graphoryta{p}.cmake' for p in ('Config', 'ConfigVersion', 'Dependency', 'Targets', 'Targets-release')),
                   CONFIG+'GraphicsSDKConfig.cmake', CONFIG+'GraphicsSDKConfigVersion.cmake'),
                  frozenset(HEADERS | {h.replace('graphics/', 'graphoryta/') for h in HEADERS} | {'graphoryta/graphoryta.hpp'}))
@@ -54,6 +59,10 @@ BASE_FRAMEWORKS = {'Metal', 'Foundation', 'QuartzCore'}
 FRAMEWORKS = BASE_FRAMEWORKS | {'CoreGraphics'}
 SYSTEM_LIBS = {'/usr/lib/libSystem.B.dylib', '/usr/lib/libc++.1.dylib', '/usr/lib/libobjc.A.dylib'}
 CORE_FOUNDATION = '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation'
+
+
+def layout_of(manifest):
+    return CURRENT if any(row['path'] == CURRENT.library for row in manifest) else LEGACY
 
 
 def payload(prefix, headers, layout=CURRENT):
@@ -174,7 +183,7 @@ def check(out, archive=None):
         members = members[1:]
     require(len(members) == len(OBJECTS) and set(members) == OBJECTS, 'Unexpected static archive members')
     manifest = read(out/'payload.json')
-    layout = CURRENT if any(row['path'] == CURRENT.library for row in manifest) else LEGACY
+    layout = layout_of(manifest)
     exports(out/'package-config', layout)
     require(manifest == r['payload'] and [row['path'] for row in manifest] == sorted(layout.files), 'Package manifest differs')
     if archive:

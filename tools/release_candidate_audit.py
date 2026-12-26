@@ -52,20 +52,20 @@ def source_identity(source, fingerprint_key='SDK_source_fingerprint'):
     return dict(version=version, source_commit=commit, sdk_source_fingerprint=fingerprint)
 
 
-def inspect_sdk(path, payload, library, version, third_party=False):
-    notices = {metal.NOTICE}
+def inspect_sdk(path, payload, library, version, third_party=False, layout=metal.LEGACY):
+    notices = {layout.notice}
     if third_party:
         notices.add(linux.NOTICE)
-    expected = (metal.PAYLOAD_FILES - {metal.LIBRARY}) | {library} | notices
+    expected = (layout.files - {layout.library}) | {library} | notices
     require(payload.keys() == expected, 'SDK payload or required notice differs from the profile')
     require(all(type(row['bytes']) is int and row['bytes'] > 0 and linux.digest(row['sha256'])
                 for row in payload.values()), 'Invalid payload file size or digest')
 
     with zipfile.ZipFile(path) as archive:
-        config = archive.read(macos.VERSION_FILE).decode('utf-8').replace('\r\n', '\n')
-        header = archive.read(macos.VERSION_HEADER).decode('utf-8').replace('\r\n', '\n')
+        configs = [archive.read(name).decode('utf-8').replace('\r\n', '\n') for name in layout.version_files]
+        header = archive.read(layout.version_header).decode('utf-8').replace('\r\n', '\n')
     public_versions = re.findall(r'^inline constexpr std::string_view version = "([^"]+)";$', header, re.M)
-    require(macos.package_version(config) == version and public_versions == [version],
+    require(all(macos.package_version(config) == version for config in configs) and public_versions == [version],
             'Candidate version differs from the installed CMake config or public header')
     return dict(payload_files=len(payload), notices={name: payload[name]['sha256'] for name in sorted(notices)})
 
@@ -118,16 +118,17 @@ def macos_profiles(folder, manifest):
         package = row['package']
         require(linux.digest(package['sha256']) and linux.digest(row['audit_receipt_sha256']),
                 'Invalid macOS package or audit hash')
-        name = macos.candidate_name(identity['version'], arch, dict(
+        layout = metal.layout_of(row['payload'])
+        name = macos.candidate_name(layout, identity['version'], arch, dict(
             source_commit=identity['source_commit'], zip_sha256=package['sha256']))
         require(package['name'] == name, 'macOS ZIP name differs')
         files.add(name)
         path = folder / name
         linux.check_file(path, package)
-        metal.verify_zip(path, row['payload'], package['sha256'])
-        payload = inspect_sdk(path, inventory(row['payload']), metal.LIBRARY, identity['version'])
+        metal.verify_zip(path, row['payload'], package['sha256'], layout)
+        payload = inspect_sdk(path, inventory(row['payload']), layout.library, identity['version'], layout=layout)
         with zipfile.ZipFile(path) as archive:
-            require(macos.archive_objects(archive.read(metal.LIBRARY), arch) == row['archive_objects'],
+            require(macos.archive_objects(archive.read(layout.library), arch) == row['archive_objects'],
                     'macOS archive object inventory differs')
         native = row['native_consumer']
         require(native['architecture'] == arch and native['physical_GPU_accepted'] is False,

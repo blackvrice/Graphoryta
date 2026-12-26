@@ -12,6 +12,7 @@ import zipfile
 
 import windows_release_candidate as release
 from audit_licenses import AuditError, record_file
+from package_layout import layout_of
 from release_candidate_audit import inspect_sdk
 from run_linux_validation import EXPECTED, SUITES
 
@@ -82,7 +83,8 @@ def build_consumers(output, profile, row, packages, manifest):
     shutil.copytree(release.ROOT / CONSUMER, source)
     prefix = work / 'relocated SDK'
     package = packages / row['package']['name']
-    inspect_sdk(package, row['payload'], release.LIBRARY, manifest['version'], third_party=profile == 'vulkan')
+    layout = layout_of(row['payload'])
+    inspect_sdk(package, row['payload'], layout.windows_library, manifest['version'], third_party=profile == 'vulkan')
     release.unpack(package, row['payload'], prefix)
     build = work / 'consumer-build'
     targets = ('d3d12_consumer',) if profile == 'd3d12' else ('vulkan_transfer', 'vulkan_draw')
@@ -101,7 +103,7 @@ def build_consumers(output, profile, row, packages, manifest):
     for target in targets:
         target_dir = build / f'{target}.dir/Release'
         copied = [source / p for p in TARGETS[target].values()]
-        inputs[target] = release.consumer_inputs(target_dir, set(copied), prefix)
+        inputs[target] = release.consumer_inputs(target_dir, set(copied), prefix, layout)
         inputs[target]['sources'] = [record_file(output, path) for path in [source / 'CMakeLists.txt', *copied]]
         inputs[target]['executable'] = record_file(output, build / 'Release' / f'{target}.exe')
         for name in ('CL.read.1.tlog', 'link.read.1.tlog'):
@@ -130,8 +132,9 @@ def campaign(packages, manifest_sha, output):
             transfer = release.run(work / 'transfer.log', [binary / 'vulkan_transfer.exe'], env=env)
             draw = release.run(work / 'draw.log', [binary / 'vulkan_draw.exe'], env=env)
             results = vulkan_results(transfer, draw, fingerprint)
+        library = row['payload'][layout_of(row['payload']).windows_library]
         logs = [record_file(output, path) for path in sorted(work.glob('*.log'))]
-        profiles[profile] = dict(package=row['package'], library_sha256=row['payload'][release.LIBRARY]['sha256'],
+        profiles[profile] = dict(package=row['package'], library_sha256=library['sha256'],
                                  consumer_inputs=inputs, logs=logs, results=results)
     release.check(packages, manifest_sha)
     receipt = dict(schema_version=1, scope='windows-candidate-offscreen-gpu-smoke', version=version,

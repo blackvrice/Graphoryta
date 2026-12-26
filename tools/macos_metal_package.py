@@ -1,7 +1,6 @@
 """Build and audit an independent consumer of a relocated macOS Metal SDK ZIP."""
 
 import argparse
-import dataclasses
 import hashlib
 import json
 import os
@@ -17,42 +16,9 @@ from audit_linux_package import package_zip
 from linux_comparison import ROOT, cache, read, require, save, sha
 from macos_core import CORE, compile_graph, exact
 from macos_metal_graphics import payloads, result
+from package_layout import COMPAT, CURRENT, LEGACY, layout_of
 
 
-LIBRARY = 'lib/libGraphicsSDKCore.a'
-NOTICE = 'share/GraphicsSDK/LICENSE'
-CONFIG = 'lib/cmake/GraphicsSDK/'
-CONFIG_FILES = ('GraphicsSDKConfig.cmake', 'GraphicsSDKConfigVersion.cmake',
-                'GraphicsSDKTargets.cmake', 'GraphicsSDKTargets-release.cmake')
-HEADERS = {f'graphics/{name}.hpp' for name in ('Backend', 'Bindings', 'CommandList', 'CommandQueue', 'Device', 'Graphics',
-                                              'Pipeline', 'RenderPass', 'Resources', 'Shader', 'Surface', 'SwapChain', 'Types')}
-PAYLOAD_FILES = {LIBRARY, NOTICE, *(CONFIG+p for p in CONFIG_FILES), *('include/'+h for h in HEADERS)}
-
-
-@dataclasses.dataclass(frozen=True)
-class Layout:
-    name: str
-    library: str
-    notice: str
-    version_header: str
-    configs: tuple
-    headers: frozenset
-
-    @property
-    def files(self):
-        return {self.library, self.notice, *self.configs, *('include/'+h for h in self.headers)}
-
-    @property
-    def version_files(self):
-        return tuple(p for p in self.configs if p.endswith('ConfigVersion.cmake'))
-
-
-# Saved evidence and the 0.0.1 candidates keep the GraphicsSDK layout; new packages use Graphoryta plus its compatibility config.
-LEGACY = Layout('GraphicsSDK', LIBRARY, NOTICE, 'include/graphics/Backend.hpp', tuple(CONFIG+p for p in CONFIG_FILES), frozenset(HEADERS))
-CURRENT = Layout('Graphoryta', 'lib/libGraphorytaCore.a', 'share/Graphoryta/LICENSE', 'include/graphoryta/Backend.hpp',
-                 (*(f'lib/cmake/Graphoryta/Graphoryta{p}.cmake' for p in ('Config', 'ConfigVersion', 'Dependency', 'Targets', 'Targets-release')),
-                  CONFIG+'GraphicsSDKConfig.cmake', CONFIG+'GraphicsSDKConfigVersion.cmake'),
-                 frozenset(HEADERS | {h.replace('graphics/', 'graphoryta/') for h in HEADERS} | {'graphoryta/graphoryta.hpp'}))
 SDK_UNITS = (*CORE, 'src/backends/metal/Metal.cpp')
 OBJECTS = {pathlib.PurePosixPath(p).name+'.o' for p in SDK_UNITS}
 BASE_FRAMEWORKS = {'Metal', 'Foundation', 'QuartzCore'}
@@ -61,16 +27,13 @@ SYSTEM_LIBS = {'/usr/lib/libSystem.B.dylib', '/usr/lib/libc++.1.dylib', '/usr/li
 CORE_FOUNDATION = '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation'
 
 
-def layout_of(manifest):
-    return CURRENT if any(row['path'] == CURRENT.library for row in manifest) else LEGACY
-
-
 def payload(prefix, headers, layout=CURRENT):
     require(len(headers) == len(layout.headers) and {h['path'] for h in headers} == layout.headers, 'Public header allowlist differs')
     nodes = list(prefix.rglob('*'))
     require(not any(p.is_symlink() for p in nodes), 'Package contains a symlink')
     files = {p.relative_to(prefix).as_posix() for p in nodes if p.is_file()}
-    require(files == layout.files, f'Unexpected package members: {sorted(files ^ layout.files)}')
+    expected = package_files(layout)
+    require(files == expected, f'Unexpected package members: {sorted(files ^ expected)}')
     for h in headers:
         require(sha(prefix/'include'/h['path']) == h['sha256'], 'Public header bytes changed')
     return [dict(path=p, bytes=(prefix/p).stat().st_size, sha256=sha(prefix/p)) for p in sorted(files)]
@@ -79,7 +42,7 @@ def payload(prefix, headers, layout=CURRENT):
 def verify_zip(archive, manifest, expected_sha, layout=LEGACY):
     require(sha(archive) == expected_sha, 'SDK ZIP hash differs from the audited package')
     with zipfile.ZipFile(archive) as zip_file:
-        require(zip_file.namelist() == sorted(layout.files), 'SDK ZIP contains missing or extra members')
+        require(zip_file.namelist() == sorted(package_files(layout)), 'SDK ZIP contains missing or extra members')
         for item in manifest:
             info = zip_file.getinfo(item['path'])
             require(info.file_size == item['bytes'] and (info.external_attr >> 16) & 0o170000 == 0o100000,
@@ -97,6 +60,10 @@ def exports(folder, layout=LEGACY):
     require(BASE_FRAMEWORKS <= found <= FRAMEWORKS, 'Metal framework names missing or changed in the export')
     release = (folder/f'{layout.name}Targets-release.cmake').read_text()
     require('${_IMPORT_PREFIX}/'+layout.library in release, 'SDK archive is not relative to the install prefix')
+
+
+def package_files(layout):
+    return layout.common_files | {layout.library}
 
 
 def under(path, root):
@@ -183,9 +150,9 @@ def check(out, archive=None):
         members = members[1:]
     require(len(members) == len(OBJECTS) and set(members) == OBJECTS, 'Unexpected static archive members')
     manifest = read(out/'payload.json')
-    layout = layout_of(manifest)
+    layout = layout_of(row['path'] for row in manifest)
     exports(out/'package-config', layout)
-    require(manifest == r['payload'] and [row['path'] for row in manifest] == sorted(layout.files), 'Package manifest differs')
+    require(manifest == r['payload'] and [row['path'] for row in manifest] == sorted(package_files(layout)), 'Package manifest differs')
     if archive:
         verify_zip(archive, manifest, r['zip_sha256'], layout)
     for item in manifest:
@@ -198,7 +165,7 @@ def check(out, archive=None):
     build = r['consumer_build']
     package = r['relocated_prefix']
     require(not under(package, r['source_directory']) and ' ' in package, 'Consumer did not use a separate prefix with spaces')
-    exact(cache(out/'consumer-cache.txt'), dict(GraphicsSDK_DIR=package+'/'+CONFIG.rstrip('/')))
+    exact(cache(out/'consumer-cache.txt'), dict(GraphicsSDK_DIR=package+'/'+COMPAT.rstrip('/')))
     compile_graph(read(out/'consumer-compile.json'), [r['consumer_source']+'/Consumer.cpp'], r['architecture'], r['sysroot'])
     obj = 'CMakeFiles/package_consumer.dir/Consumer.cpp.o'
     compiler_roots = (r['sysroot'], r['clang_resources'], r['stdlib_headers'])

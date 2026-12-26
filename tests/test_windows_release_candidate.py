@@ -9,10 +9,14 @@ import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tools'))
 import windows_release_candidate as release
+from package_layout import CURRENT, LEGACY
 
 
 class WindowsReleaseCandidate(unittest.TestCase):
+    layout = LEGACY
+
     def setUp(self):
+        library = self.layout.windows_library
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.output = pathlib.Path(tmp.name)
@@ -21,17 +25,17 @@ class WindowsReleaseCandidate(unittest.TestCase):
         for profile in release.PROFILES:
             with tempfile.TemporaryDirectory() as prefix:
                 prefix = pathlib.Path(prefix)
-                member = prefix / release.LIBRARY
+                member = prefix / library
                 member.parent.mkdir()
                 member.write_text(profile, encoding='utf-8')
                 entry = dict(bytes=member.stat().st_size, sha256=release.sha(member))
-                payload = {release.LIBRARY: entry}
+                payload = {library: entry}
                 archive = self.output / (profile + '.zip')
-                release.package_zip(prefix, archive, [dict(path=release.LIBRARY, **entry)])
+                release.package_zip(prefix, archive, [dict(path=library, **entry)])
                 self.set_package(profile, archive, payload)
 
     def set_package(self, profile, archive, payload):
-        name = release.candidate_name(self.manifest['version'], profile, self.manifest['source_commit'],
+        name = release.candidate_name(self.layout, self.manifest['version'], profile, self.manifest['source_commit'],
                                       release.sha(archive))
         archive = archive.rename(self.output / name)
         self.manifest['packages'][profile] = dict(package=release.record(archive), payload=payload)
@@ -62,6 +66,25 @@ class WindowsReleaseCandidate(unittest.TestCase):
         self.set_package('vulkan', archive, row['payload'])
         with self.assertRaisesRegex(ValueError, 'Missing, extra or duplicate ZIP entry'):
             release.check(self.output, self.write_manifest())
+
+
+class GraphorytaWindowsReleaseCandidate(WindowsReleaseCandidate):
+    layout = CURRENT
+
+    def test_installed_payload_is_the_exact_current_layout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            library = pathlib.Path(temp) / 'built.lib'
+            library.write_bytes(b'archive')
+            prefix = pathlib.Path(temp) / 'prefix'
+            for name in CURRENT.common_files | {CURRENT.windows_library}:
+                path = prefix / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                source = {CURRENT.windows_library: library, CURRENT.notice: release.ROOT / 'LICENSE'}.get(name, release.ROOT / name)
+                path.write_bytes(source.read_bytes() if source.is_file() else b'config')
+            payload = release.installed_payload(prefix, library, 'notices')
+            self.assertEqual(set(payload), CURRENT.common_files | {CURRENT.windows_library, CURRENT.third_party_notice})
+            with self.assertRaisesRegex(ValueError, 'Unexpected or missing installed files'):
+                release.installed_payload(prefix, library, None)  # The third-party notice is now an extra file.
 
 
 if __name__ == '__main__':

@@ -392,6 +392,8 @@
 /docs/PHASE7_WINDOWS_RELEASE_CANDIDATE.md text eol=lf
 /docs/PHASE7_COMMON_CANDIDATE_AUDIT.md text eol=lf
 /docs/PHASE7_WINDOWS_CANDIDATE_GPU.md text eol=lf
+/tools/package_layout.py text eol=lf
+/tests/test_package_layout.py text eol=lf
 /tools/linux_release_candidate.py text eol=lf
 /tools/linux_debug_symbols.py text eol=lf
 /tests/test_linux_debug_symbols.py text eol=lf

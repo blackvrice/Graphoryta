@@ -15,10 +15,10 @@ import zipfile
 
 from audit_linux_package import package_zip
 from linux_release_candidate import (
-    LIBRARY, XCB_PROFILE, check_file, check_smoke, digest, inspect_and_smoke, inspect_audit,
-    package_entries, record, run,
+    XCB_PROFILE, check_file, check_smoke, digest, inspect_and_smoke, inspect_audit, package_entries, record, run,
 )
 from linux_comparison import read, require, sha
+from package_layout import layout_of
 
 
 def source_map(identity):
@@ -35,10 +35,11 @@ def read_package(path, payload):
 
 
 def runtime_inventory(original, library):
-    require(library['path'] == LIBRARY and digest(library['sha256']) and library['sha256'] != original[LIBRARY]['sha256']
-            and type(library['bytes']) is int and 0 < library['bytes'] < original[LIBRARY]['bytes'],
+    name = layout_of(original).library
+    require(library['path'] == name and digest(library['sha256']) and library['sha256'] != original[name]['sha256']
+            and type(library['bytes']) is int and 0 < library['bytes'] < original[name]['bytes'],
             'Runtime archive must differ and be smaller')
-    return {**original, LIBRARY: library}
+    return {**original, name: library}
 
 
 def split_library(full, runtime, audited_members, mapped_root):
@@ -84,24 +85,25 @@ def pack(stem, source, payload, identity, members, output):
     require(platform.system() == 'Linux' and platform.machine() == 'x86_64', 'Linux x86_64 is required to split DWARF')
     require(not output.exists(), 'Use a fresh output directory')
     mapped_root = source_map(identity)
+    library = layout_of(payload).library
     with tempfile.TemporaryDirectory(prefix='graphics-debug-split-') as temporary:
         work = pathlib.Path(temporary)
         runtime_root, debug_root = work / 'runtime', work / 'debug'
         for name, data in read_package(source, payload).items():
-            target = (debug_root if name == LIBRARY else runtime_root) / name
+            target = (debug_root if name == library else runtime_root) / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-        runtime_lib = runtime_root / LIBRARY
-        stripped_members, symbols_sha = split_library(debug_root / LIBRARY, runtime_lib, members, mapped_root)
-        runtime_payload = runtime_inventory(payload, dict(path=LIBRARY, bytes=runtime_lib.stat().st_size,
+        runtime_lib = runtime_root / library
+        stripped_members, symbols_sha = split_library(debug_root / library, runtime_lib, members, mapped_root)
+        runtime_payload = runtime_inventory(payload, dict(path=library, bytes=runtime_lib.stat().st_size,
                                                           sha256=sha(runtime_lib)))
         runtime_zip, debug_zip = work / 'runtime.zip', work / 'debug.zip'
         package_zip(runtime_root, runtime_zip, [runtime_payload[name] for name in sorted(runtime_payload)])
-        package_zip(debug_root, debug_zip, [payload[LIBRARY]])
+        package_zip(debug_root, debug_zip, [payload[library]])
         _, smoke = inspect_and_smoke(runtime_zip, runtime_payload, identity, stripped_members, expect_debug=False)
 
         # Rebuild the original install from the two candidate ZIPs before relinking.
-        runtime_lib.write_bytes(read_package(debug_zip, {LIBRARY: payload[LIBRARY]})[LIBRARY])
+        runtime_lib.write_bytes(read_package(debug_zip, {library: payload[library]})[library])
         restored_zip = work / 'restored.zip'
         package_zip(runtime_root, restored_zip, [payload[name] for name in sorted(payload)])
         _, restored = inspect_and_smoke(restored_zip, payload, identity, members, expect_debug=True)
@@ -126,9 +128,10 @@ def check(stem, payload, identity, output):
 
 def check_manifest(stem, payload, identity, output, manifest):
     source_map(identity)
+    library = layout_of(payload).library
     require(manifest['schema_version'] == 1 and manifest['source'] == identity, 'Split manifest source differs from audit')
     rows = {row['path']: row for row in manifest['runtime_payload']}
-    require(len(rows) == len(manifest['runtime_payload']) and rows == runtime_inventory(payload, rows[LIBRARY]),
+    require(len(rows) == len(manifest['runtime_payload']) and rows == runtime_inventory(payload, rows[library]),
             'Runtime payload changed outside the audited library')
     require(set(manifest['runtime_archive_members']) == set(identity['archive_members']) and
             all(digest(sha256) for sha256 in manifest['runtime_archive_members'].values()) and
@@ -141,7 +144,7 @@ def check_manifest(stem, payload, identity, output, manifest):
         require(manifest[key]['name'] == filename, 'Split archive name differs')
         check_file(output / filename, manifest[key])
     read_package(output / files['runtime'], rows)
-    read_package(output / files['debug'], {LIBRARY: payload[LIBRARY]})
+    read_package(output / files['debug'], {library: payload[library]})
     require(manifest['linked_sdk_dwarf'] == dict(runtime=False, debug_relink=True), 'Linked DWARF evidence differs')
     check_smoke(manifest['smoke'], identity['profile'] == XCB_PROFILE)
 

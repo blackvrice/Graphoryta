@@ -22,6 +22,20 @@ ZIP 이름은 버전, 플랫폼, backend, 빌드 설정, SDK 소스 커밋과 ZI
 프로필과 일치해야 통과한다. 존재하지 않는 버전과 지정 설치 경로 누락도 검사한다.
 후자의 경우 기존 설치본을 `CMAKE_PREFIX_PATH`에 넣어도 설정이 실패해야 한다.
 
+## Graphoryta 이름의 패키지
+
+`build`는 현재 소스를 빌드하므로 항상 Graphoryta 구성의 후보를 만든다.
+`check`와 [GPU 검사](PHASE7_WINDOWS_CANDIDATE_GPU.md)는 아래에 기록한 GraphicsSDK 이름의
+`0.0.1` 후보도 계속 받는다.
+
+| 항목 | GraphicsSDK 구성 | Graphoryta 구성 |
+| --- | --- | --- |
+| 정적 라이브러리 | `lib/GraphicsSDKCore.lib` | `lib/GraphorytaCore.lib` |
+| 공개 헤더 | 13개 | 27개 (`graphoryta/` 14개, 호환용 `graphics/` 13개) |
+| CMake 파일 | 4개 | 7개 (Graphoryta 5개, 호환용 GraphicsSDK 2개) |
+| 전체 파일 (D3D12 / Vulkan) | 19개 / 20개 | 36개 / 37개 |
+| 후보 이름 | `GraphicsSDK-<버전>-windows-…` | `Graphoryta-<버전>-windows-…` |
+
 ## 재현
 
 Windows에서 Python 3.12 이상, CMake, Visual Studio 2022의 C++ 데스크톱

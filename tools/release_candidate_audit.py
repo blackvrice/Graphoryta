@@ -14,6 +14,7 @@ import macos_metal_package as metal
 import macos_release_candidate as macos
 import windows_release_candidate as windows
 from linux_comparison import require
+from package_layout import layout_of
 
 
 GROUPS = ('windows', 'linux-headless', 'linux-xcb', 'macos')
@@ -52,11 +53,12 @@ def source_identity(source, fingerprint_key='SDK_source_fingerprint'):
     return dict(version=version, source_commit=commit, sdk_source_fingerprint=fingerprint)
 
 
-def inspect_sdk(path, payload, library, version, third_party=False, layout=metal.LEGACY):
+def inspect_sdk(path, payload, library, version, third_party=False):
+    layout = layout_of(payload)
     notices = {layout.notice}
     if third_party:
-        notices.add(linux.NOTICE)
-    expected = (layout.files - {layout.library}) | {library} | notices
+        notices.add(layout.third_party_notice)
+    expected = layout.common_files | {library} | notices
     require(payload.keys() == expected, 'SDK payload or required notice differs from the profile')
     require(all(type(row['bytes']) is int and row['bytes'] > 0 and linux.digest(row['sha256'])
                 for row in payload.values()), 'Invalid payload file size or digest')
@@ -77,7 +79,7 @@ def windows_profiles(folder, manifest):
     for profile in windows.PROFILES:
         row = manifest['packages'][profile]
         package = row['package']
-        payload = inspect_sdk(folder / package['name'], row['payload'], windows.LIBRARY,
+        payload = inspect_sdk(folder / package['name'], row['payload'], layout_of(row['payload']).windows_library,
                               identity['version'], third_party=profile == 'vulkan')
         smoke = row['installed_consumer']
         require(all(smoke[key] is True for key in ('CPU_executed', 'exact_version', 'wrong_version_rejected',
@@ -92,14 +94,14 @@ def linux_profile(folder, manifest, xcb):
     source = manifest['source']
     identity = source_identity(source, 'sdk_source_fingerprint')
     profile = linux.XCB_PROFILE if xcb else linux.PROFILE
-    flags = dict(linux.FLAGS, GFX_VULKAN_XCB='ON' if xcb else 'OFF')
-    require(source['profile'] == profile and source['build_flags'] == flags
+    layout = layout_of(row['path'] for row in source['payload'])
+    require(source['profile'] == profile and source['build_flags'] == linux.build_flags(layout, xcb)
             and linux.digest(source['audit_receipt_sha256']) and linux.digest(source['audit_package_sha256']),
             'Linux split profile or audit identity differs')
-    stem = f'GraphicsSDK-{identity["version"]}-{profile}-{identity["source_commit"][:12]}-{source["audit_package_sha256"][:12]}'
+    stem = linux.candidate_stem(layout, identity['version'], profile, identity['source_commit'], source['audit_package_sha256'])
     linux_split.check_manifest(stem, inventory(source['payload']), source, folder, manifest)
     runtime = manifest['runtime']
-    payload = inspect_sdk(folder / runtime['name'], inventory(manifest['runtime_payload']), linux.LIBRARY,
+    payload = inspect_sdk(folder / runtime['name'], inventory(manifest['runtime_payload']), layout.library,
                           identity['version'], third_party=True)
     scope = 'linux-lavapipe-xvfb' if xcb else 'linux-lavapipe'
     return {profile: dict(**identity, **payload, runtime=runtime, debug=manifest['debug'],
@@ -118,7 +120,7 @@ def macos_profiles(folder, manifest):
         package = row['package']
         require(linux.digest(package['sha256']) and linux.digest(row['audit_receipt_sha256']),
                 'Invalid macOS package or audit hash')
-        layout = metal.layout_of(row['payload'])
+        layout = layout_of(item['path'] for item in row['payload'])
         name = macos.candidate_name(layout, identity['version'], arch, dict(
             source_commit=identity['source_commit'], zip_sha256=package['sha256']))
         require(package['name'] == name, 'macOS ZIP name differs')
@@ -126,7 +128,7 @@ def macos_profiles(folder, manifest):
         path = folder / name
         linux.check_file(path, package)
         metal.verify_zip(path, row['payload'], package['sha256'], layout)
-        payload = inspect_sdk(path, inventory(row['payload']), layout.library, identity['version'], layout=layout)
+        payload = inspect_sdk(path, inventory(row['payload']), layout.library, identity['version'])
         with zipfile.ZipFile(path) as archive:
             require(macos.archive_objects(archive.read(layout.library), arch) == row['archive_objects'],
                     'macOS archive object inventory differs')

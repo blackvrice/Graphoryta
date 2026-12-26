@@ -16,7 +16,7 @@ class MetalPackage(unittest.TestCase):
             with self.subTest(layout=layout.name), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp)
                 manifest = []
-                for name in sorted(layout.files):
+                for name in sorted(package.package_files(layout)):
                     path = root/name
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(b'fixture')
@@ -29,13 +29,10 @@ class MetalPackage(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     package.verify_zip(archive, manifest, package.sha(archive), layout)
 
-    def test_layouts_match_the_sources_and_keep_released_packages_unchanged(self):
-        self.assertEqual(package.LEGACY.files, package.PAYLOAD_FILES)
-        include = package.ROOT/'include'
-        self.assertEqual({p.relative_to(include).as_posix() for p in include.rglob('*.hpp')}, set(package.CURRENT.headers))
+    def test_config_names_do_not_collide_in_saved_evidence(self):
         for layout in (package.LEGACY, package.CURRENT):
             names = [pathlib.PurePosixPath(p).name for p in layout.configs]
-            self.assertEqual(len(names), len(set(names)))  # Saved evidence stores the config files in one folder.
+            self.assertEqual(len(names), len(set(names)))
 
     def test_dependency_audit_allows_spaces_and_rejects_source_leakage(self):
         def deps(header):

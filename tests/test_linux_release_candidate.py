@@ -9,9 +9,12 @@ import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tools'))
 import linux_release_candidate as release
+from package_layout import CURRENT, LEGACY
 
 
 class LinuxReleaseCandidateTests(unittest.TestCase):
+    layout = LEGACY
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -19,35 +22,28 @@ class LinuxReleaseCandidateTests(unittest.TestCase):
         self.source = self.root / 'audit'
         self.source.mkdir()
         version = 'set(PACKAGE_VERSION "0.0.1")\n'
-        self.files = {
-            f'include/graphics/{p.name}': b'header'
-            for p in (release.ROOT / 'include/graphics').glob('*.hpp')
-        }
-        self.files.update({
-            release.LIBRARY: b'archive',
-            release.NOTICE: b'notice',
-            'share/GraphicsSDK/LICENSE': b'MIT',
-            release.VERSION_FILE: version.encode(),
-            release.CONFIG + 'GraphicsSDKConfig.cmake': b'config',
-            release.CONFIG + 'GraphicsSDKTargets.cmake': b'targets',
-            release.CONFIG + 'GraphicsSDKTargets-release.cmake': b'release targets',
-        })
+        self.files = dict.fromkeys(self.layout.common_files, b'fixture')
+        self.files.update({self.layout.library: b'archive', self.layout.third_party_notice: b'notice'})
+        self.files.update(dict.fromkeys(self.layout.version_files, version.encode()))
         self.zip_path = self.source / release.PACKAGE
+        self.receipt = dict(
+            schema_version=1, task='P3-LNX-12', hardware_GPU_accepted=False, required_validation_this_run=False,
+            source_commit='a' * 40, native_SDK_source_fingerprint='b' * 64,
+            platform=dict(machine='x86_64', os_release=dict(ID='ubuntu', VERSION_ID='24.04')),
+            archive_members={'Vulkan.cpp.o': 'c' * 64},
+        )
+        self.write_payload()
+        self.write_build_profile()
+
+    def write_payload(self):
         self.write_zip(self.files)
         payload = [
             dict(path=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
             for name, data in sorted(self.files.items())
         ]
         rows = {row['path']: row for row in payload}
-        self.receipt = dict(
-            schema_version=1, task='P3-LNX-12', hardware_GPU_accepted=False, required_validation_this_run=False,
-            source_commit='a' * 40, native_SDK_source_fingerprint='b' * 64,
-            platform=dict(machine='x86_64', os_release=dict(ID='ubuntu', VERSION_ID='24.04')),
-            archive_members={'Vulkan.cpp.o': 'c' * 64}, payload=payload,
-            SDK_library={k: rows[release.LIBRARY][k] for k in ('bytes', 'sha256')},
-            notice=rows[release.NOTICE],
-        )
-        self.write_build_profile()
+        self.receipt.update(payload=payload, notice=rows[self.layout.third_party_notice],
+                            SDK_library={k: rows[self.layout.library][k] for k in ('bytes', 'sha256')})
 
     def write_zip(self, files, symlink=None):
         with zipfile.ZipFile(self.zip_path, 'w') as archive:
@@ -56,9 +52,8 @@ class LinuxReleaseCandidateTests(unittest.TestCase):
                 info.external_attr = ((stat.S_IFLNK if name == symlink else stat.S_IFREG) | 0o644) << 16
                 archive.writestr(info, data)
 
-    def write_build_profile(self, **changed):
-        flags = dict(release.FLAGS, CMAKE_CXX_COMPILER='g++-14', CMAKE_CXX_FLAGS_RELEASE='-O3 -DNDEBUG')
-        flags.update(changed)
+    def write_build_profile(self, xcb=False):
+        flags = dict(release.build_flags(self.layout, xcb), CMAKE_CXX_COMPILER='g++-14', CMAKE_CXX_FLAGS_RELEASE='-O3 -DNDEBUG')
         cache = self.source / release.DIAGNOSTICS[0]
         cache.write_text(''.join(f'{k}:STRING={v}\n' for k, v in flags.items()), encoding='utf-8')
         compiler = self.source / release.DIAGNOSTICS[1]
@@ -77,7 +72,7 @@ class LinuxReleaseCandidateTests(unittest.TestCase):
 
     def test_version_name_and_manifest_binding(self):
         stem, _, _, identity, _ = self.inspect()
-        self.assertEqual(stem, f'GraphicsSDK-0.0.1-{release.PROFILE}-{"a"*12}-{release.sha(self.zip_path)[:12]}')
+        self.assertEqual(stem, f'{self.layout.name}-0.0.1-{release.PROFILE}-{"a"*12}-{release.sha(self.zip_path)[:12]}')
         out = self.root / 'output'
         out.mkdir()
         zip_path = out / f'{stem}.zip'
@@ -101,12 +96,12 @@ class LinuxReleaseCandidateTests(unittest.TestCase):
             self.inspect(digest='0' * 64)
 
     def test_xcb_profile_rejected(self):
-        self.write_build_profile(GFX_VULKAN_XCB='ON')
+        self.write_build_profile(xcb=True)
         with self.assertRaisesRegex(ValueError, 'build profile'):
             self.inspect()
 
     def test_xcb_requires_audited_private_inputs(self):
-        self.write_build_profile(GFX_VULKAN_XCB='ON')
+        self.write_build_profile(xcb=True)
         with self.assertRaisesRegex(ValueError, 'XCB compiler inputs'):
             self.inspect(xcb=True)
         self.receipt['actual_inputs'] = [
@@ -115,7 +110,7 @@ class LinuxReleaseCandidateTests(unittest.TestCase):
         ]
         stem, _, _, identity, _ = self.inspect(xcb=True)
         self.assertIn(release.XCB_PROFILE, stem)
-        self.assertEqual(identity['build_flags']['GFX_VULKAN_XCB'], 'ON')
+        self.assertEqual(identity['build_flags'][self.layout.option_prefix + 'VULKAN_XCB'], 'ON')
 
     def test_xcb_requires_full_display_smoke(self):
         smoke = dict(cpu=True, software='lavapipe', validation=False, adapters=1, assertions=361,
@@ -137,13 +132,29 @@ class LinuxReleaseCandidateTests(unittest.TestCase):
             self.inspect()
 
     def test_changed_archive_member_rejected(self):
-        self.write_zip(dict(self.files, **{release.LIBRARY: b'mutate!'}))
+        self.write_zip(dict(self.files, **{self.layout.library: b'mutate!'}))
         with self.assertRaisesRegex(ValueError, 'Changed ZIP member'):
             self.inspect()
 
     def test_symlink_member_rejected(self):
-        self.write_zip(self.files, symlink=release.LIBRARY)
+        self.write_zip(self.files, symlink=self.layout.library)
         with self.assertRaisesRegex(ValueError, 'member type'):
+            self.inspect()
+
+
+class GraphorytaLinuxReleaseCandidateTests(LinuxReleaseCandidateTests):
+    layout = CURRENT
+
+    def test_compat_config_version_must_match(self):
+        self.files[self.layout.version_files[1]] = b'set(PACKAGE_VERSION "0.0.2")\n'
+        self.write_payload()
+        with self.assertRaisesRegex(ValueError, 'package versions differ'):
+            self.inspect()
+
+    def test_legacy_file_is_not_allowed_in_a_current_package(self):
+        self.files[LEGACY.library] = b'old archive'
+        self.write_payload()
+        with self.assertRaisesRegex(ValueError, 'payload allowlist'):
             self.inspect()
 
 

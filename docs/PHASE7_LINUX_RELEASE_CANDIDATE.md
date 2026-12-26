@@ -24,6 +24,18 @@ ZIP에서 `find_package(... EXACT CONFIG ... NO_DEFAULT_PATH)`로 SDK를
 선택한다. CMake export가 그 위치의 Release 아카이브를 가리키는지 확인하고
 별도 프로젝트에서 CPU와 Vulkan 전송 소비자를 빌드한다.
 
+## Graphoryta 이름의 패키지
+
+이름이 바뀐 뒤의 SDK도 같은 명령으로 묶고 검증한다. 도구는 감사 receipt의 파일 목록으로
+두 구성을 구분한다. 구성별 파일 목록은 `tools/package_layout.py`에 있고, 차이는
+[macOS 후보 문서의 표](PHASE7_MACOS_RELEASE_CANDIDATE.md#graphoryta-이름의-패키지)와 같다.
+Linux ZIP에는 `share/Graphoryta/THIRD_PARTY_NOTICES.txt`가 더 들어가 전체 37개다.
+빌드 설정은 `GFX_*` 대신 `GRAPHORYTA_*` 이름으로 확인하고, 후보 이름은
+`Graphoryta-<version>-linux-…`로 시작한다.
+[디버그 심볼 분리](PHASE7_LINUX_DEBUG_SYMBOLS.md)와 XCB 프로필에도 같은 기준을 적용한다.
+
+아래 결과는 GraphicsSDK 이름의 `0.0.1` 후보에서 얻은 기록이다.
+
 ## 검증 결과
 
 감사 소스 `d9aeb4c32285`의 ZIP으로 네트워크를 차단한 로컬 Ubuntu 24.04

@@ -11,7 +11,8 @@ import tempfile
 import zipfile
 
 from linux_comparison import cache, read, require, sha
-from macos_metal_package import OBJECTS, check, layout_of
+from macos_metal_package import OBJECTS, check
+from package_layout import layout_of
 
 
 CPU_TYPES = {'arm64': 0x0100000C, 'x86_64': 0x01000007}
@@ -93,7 +94,7 @@ def candidate_name(layout, version, arch, receipt):
 
 def inspect_package(arch, audit, receipt_hash, archive, output):
     receipt = pin_receipt(audit, receipt_hash, arch)
-    layout = layout_of(receipt['payload'])
+    layout = layout_of(row['path'] for row in receipt['payload'])
     configs = [audit / 'package-config' / pathlib.PurePosixPath(path).name for path in layout.version_files]
     versions = {package_version(config.read_text(encoding='utf-8')) for config in configs}
     require(len(versions) == 1, 'CMake package versions differ')

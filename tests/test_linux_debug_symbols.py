@@ -7,11 +7,15 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tools'))
 import linux_debug_symbols as debug
-from linux_release_candidate import LIBRARY, PROFILE
+from linux_release_candidate import PROFILE
+from package_layout import CURRENT, LEGACY
 
 
 class LinuxDebugSymbolsTests(unittest.TestCase):
+    layout = LEGACY
+
     def setUp(self):
+        self.library = self.layout.library
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = pathlib.Path(self.temp.name)
@@ -21,8 +25,8 @@ class LinuxDebugSymbolsTests(unittest.TestCase):
         self.identity = dict(profile=PROFILE, release_cxx_flags='-O3 -DNDEBUG -g -ffile-prefix-map=/repo=.',
                              archive_members={'Vulkan.cpp.o': 'a' * 64})
         self.original = {name: self.row(name, data) for name, data in
-                         ((self.header, b'header'), (LIBRARY, self.full))}
-        self.stem = 'GraphicsSDK-0.0.1-linux-x86_64-vulkan-headless-release-deadbeef1234-123456789abc'
+                         ((self.header, b'header'), (self.library, self.full))}
+        self.stem = f'{self.layout.name}-0.0.1-linux-x86_64-vulkan-headless-release-deadbeef1234-123456789abc'
 
     @staticmethod
     def row(name, data):
@@ -33,8 +37,8 @@ class LinuxDebugSymbolsTests(unittest.TestCase):
         output.mkdir()
         if debug_archive is None:
             debug_archive = self.full
-        runtime_files = {self.header: header, LIBRARY: self.stripped}
-        debug_files = {LIBRARY: debug_archive}
+        runtime_files = {self.header: header, self.library: self.stripped}
+        debug_files = {self.library: debug_archive}
         runtime_rows = [self.row(name, data) for name, data in sorted(runtime_files.items())]
         for folder, files, name in ((runtime, runtime_files, 'runtime.zip'), (companion, debug_files, 'debug.zip')):
             for member, data in files.items():
@@ -64,7 +68,7 @@ class LinuxDebugSymbolsTests(unittest.TestCase):
 
     def test_rejects_unchanged_runtime_archive(self):
         with self.assertRaisesRegex(ValueError, 'differ and be smaller'):
-            debug.runtime_inventory(self.original, self.original[LIBRARY])
+            debug.runtime_inventory(self.original, self.original[self.library])
 
     def test_rejects_changed_runtime_header_even_with_updated_manifest(self):
         with self.assertRaisesRegex(ValueError, 'outside the audited library'):
@@ -74,6 +78,10 @@ class LinuxDebugSymbolsTests(unittest.TestCase):
         wrong = b'x' * len(self.full)
         with self.assertRaisesRegex(ValueError, 'Changed ZIP member'):
             debug.check(self.stem, self.original, self.identity, self.candidate(debug_archive=wrong))
+
+
+class GraphorytaLinuxDebugSymbolsTests(LinuxDebugSymbolsTests):
+    layout = CURRENT
 
 
 if __name__ == '__main__':

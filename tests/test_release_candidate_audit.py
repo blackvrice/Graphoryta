@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(pathlib.Path(__file__).resolve().parents[1] / 'tools'), str(pathlib.Path(__file__).resolve().parent)]
 import release_candidate_audit as audit
+from package_layout import CURRENT, LEGACY
 from test_macos_release_candidate import audited_package, native_consumer
 
 
@@ -31,13 +32,13 @@ class ReleaseCandidateAudit(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Duplicate JSON field'):
             audit.pinned_manifest(self.root, hashlib.sha256(duplicate).hexdigest())
 
-    def windows_sdk(self, name, version):
-        members = {key: b'fixture' for key in audit.metal.PAYLOAD_FILES - {audit.metal.LIBRARY}}
-        members[audit.windows.LIBRARY] = b'windows archive'
-        members[audit.linux.NOTICE] = b'pinned Apache-2.0 notices'
-        members[audit.metal.LEGACY.version_files[0]] = b'set(PACKAGE_VERSION "0.0.1")\r\n'
-        members[audit.metal.LEGACY.version_header] = f'inline constexpr std::string_view version = "{version}";\r\n'.encode()
-        path = self.root / name
+    def windows_sdk(self, layout, version):
+        members = dict.fromkeys(layout.common_files, b'fixture')
+        members[layout.windows_library] = b'windows archive'
+        members[layout.third_party_notice] = b'pinned Apache-2.0 notices'
+        members.update(dict.fromkeys(layout.version_files, b'set(PACKAGE_VERSION "0.0.1")\r\n'))
+        members[layout.version_header] = f'inline constexpr std::string_view version = "{version}";\r\n'.encode()
+        path = self.root / f'{layout.name}.zip'
         with zipfile.ZipFile(path, 'w') as archive:
             for key, data in members.items():
                 archive.writestr(key, data)
@@ -45,20 +46,24 @@ class ReleaseCandidateAudit(unittest.TestCase):
                       for key, data in members.items()}
 
     def test_vulkan_notice_is_required_for_the_profile(self):
-        path, payload = self.windows_sdk('sdk.zip', '0.0.1')
-        result = audit.inspect_sdk(path, payload, audit.windows.LIBRARY, '0.0.1', third_party=True)
-        self.assertEqual(set(result['notices']), {audit.metal.NOTICE, audit.linux.NOTICE})
-        del payload[audit.linux.NOTICE]
-        with self.assertRaisesRegex(ValueError, 'required notice differs'):
-            audit.inspect_sdk(path, payload, audit.windows.LIBRARY, '0.0.1', third_party=True)
+        for layout in (LEGACY, CURRENT):
+            with self.subTest(layout=layout.name):
+                path, payload = self.windows_sdk(layout, '0.0.1')
+                result = audit.inspect_sdk(path, payload, layout.windows_library, '0.0.1', third_party=True)
+                self.assertEqual(set(result['notices']), {layout.notice, layout.third_party_notice})
+                del payload[layout.third_party_notice]
+                with self.assertRaisesRegex(ValueError, 'required notice differs'):
+                    audit.inspect_sdk(path, payload, layout.windows_library, '0.0.1', third_party=True)
 
     def test_version_must_match_public_header_and_cmake_config(self):
-        path, payload = self.windows_sdk('sdk.zip', '0.0.2')
-        with self.assertRaisesRegex(ValueError, 'version differs from the installed'):
-            audit.inspect_sdk(path, payload, audit.windows.LIBRARY, '0.0.1', third_party=True)
+        for layout in (LEGACY, CURRENT):
+            with self.subTest(layout=layout.name):
+                path, payload = self.windows_sdk(layout, '0.0.2')
+                with self.assertRaisesRegex(ValueError, 'version differs from the installed'):
+                    audit.inspect_sdk(path, payload, layout.windows_library, '0.0.1', third_party=True)
 
     def test_macos_candidates_in_both_layouts(self):
-        for layout in (audit.metal.LEGACY, audit.metal.CURRENT):
+        for layout in (LEGACY, CURRENT):
             with self.subTest(layout=layout.name):
                 root = self.root / layout.name
                 inputs = [audited_package(root / arch, layout, arch) for arch in ('arm64', 'x86_64')]
@@ -74,10 +79,12 @@ class ReleaseCandidateAudit(unittest.TestCase):
                     audit.macos_profiles(output, manifest)
 
     def test_xcb_manifest_cannot_fill_headless_slot_even_when_pinned(self):
-        source = dict(version='0.0.1', source_commit='a' * 40, sdk_source_fingerprint='b' * 64,
-                      profile=audit.linux.XCB_PROFILE, build_flags=dict(audit.linux.FLAGS, GFX_VULKAN_XCB='ON'))
-        with self.assertRaisesRegex(ValueError, 'Linux split profile'):
-            audit.linux_profile(self.root, {'source': source}, xcb=False)
+        for layout in (LEGACY, CURRENT):
+            source = dict(version='0.0.1', source_commit='a' * 40, sdk_source_fingerprint='b' * 64,
+                          profile=audit.linux.XCB_PROFILE, build_flags=audit.linux.build_flags(layout, xcb=True),
+                          payload=[dict(path=layout.library)])
+            with self.subTest(layout=layout.name), self.assertRaisesRegex(ValueError, 'Linux split profile'):
+                audit.linux_profile(self.root, {'source': source}, xcb=False)
 
 
 if __name__ == '__main__':

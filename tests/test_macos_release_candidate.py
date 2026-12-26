@@ -34,7 +34,7 @@ def static_archive(arch, replacement=None):
 
 def audited_package(root, layout, arch, header_version='0.3.1', config_versions=None):
     """Write one SDK ZIP and the audit files read by the candidate tool."""
-    members = dict.fromkeys(layout.files, b'fixture')
+    members = dict.fromkeys(metal.package_files(layout), b'fixture')
     members[layout.library] = static_archive(arch)
     members[layout.version_header] = f'inline constexpr std::string_view version = "{header_version}";\n'.encode()
     for index, path in enumerate(layout.version_files):

@@ -14,20 +14,31 @@ import tempfile
 import zipfile
 
 from linux_comparison import ROOT, cache, read, require, sha
+from package_layout import layout_of
 from run_linux_validation import EXPECTED, SUITES
 
 
 PROFILE = 'linux-x86_64-vulkan-headless-release'
 XCB_PROFILE = 'linux-x86_64-vulkan-xcb-release'
 PACKAGE = 'GraphicsSDK-linux-verification.zip'
-LIBRARY = 'lib/libGraphicsSDKCore.a'
-CONFIG = 'lib/cmake/GraphicsSDK/'
-NOTICE = 'share/GraphicsSDK/THIRD_PARTY_NOTICES.txt'
-VERSION_FILE = CONFIG + 'GraphicsSDKConfigVersion.cmake'
 DIAGNOSTICS = ('sdk-CMakeCache.txt', 'compiler-version.stdout')
-FLAGS = dict(CMAKE_BUILD_TYPE='Release', CMAKE_GENERATOR='Ninja', GFX_ENABLE_D3D12='OFF',
-             GFX_ENABLE_METAL='OFF', GFX_ENABLE_VULKAN='ON', GFX_VULKAN_XCB='OFF',
-             GFX_BUILD_TESTS='OFF', GFX_BUILD_EXAMPLES='OFF')
+
+
+def build_flags(layout, xcb=False):
+    options = dict(ENABLE_D3D12='OFF', ENABLE_METAL='OFF', ENABLE_VULKAN='ON', VULKAN_XCB='ON' if xcb else 'OFF',
+                   BUILD_TESTS='OFF', BUILD_EXAMPLES='OFF')
+    return dict(CMAKE_BUILD_TYPE='Release', CMAKE_GENERATOR='Ninja',
+                **{layout.option_prefix + key: value for key, value in options.items()})
+
+
+def cmake_version(text):
+    versions = re.findall(r'^set\(PACKAGE_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"\)$', text, re.M)
+    require(len(versions) == 1, 'Audited CMake package version missing')
+    return versions[0]
+
+
+def candidate_stem(layout, version, profile, commit, package_sha):
+    return f'{layout.name}-{version}-{profile}-{commit[:12]}-{package_sha[:12]}'
 
 
 def digest(value, length=64):
@@ -72,7 +83,8 @@ def inspect_audit(folder, expected_sha, xcb=False):
         require(len(rows) == 1, f'Expected one audited {name}')
         check_file(folder / name, rows[0])
     configured = cache(folder / DIAGNOSTICS[0])
-    flags = dict(FLAGS, GFX_VULKAN_XCB='ON' if xcb else 'OFF')
+    layout = layout_of(row['path'] for row in receipt['payload'])
+    flags = build_flags(layout, xcb)
     require(all(configured.get(key) == value for key, value in flags.items()) and
             pathlib.PurePosixPath(configured['CMAKE_CXX_COMPILER']).name == 'g++-14', 'Audited build profile differs')
     if xcb:
@@ -85,20 +97,18 @@ def inspect_audit(folder, expected_sha, xcb=False):
     require(receipt['package']['path'] == f'out/linux-package-evidence/{PACKAGE}', 'Audit package path differs')
     package = folder / PACKAGE
     check_file(package, receipt['package'])
-    names = {f'include/graphics/{p.name}' for p in (ROOT / 'include/graphics').glob('*.hpp')}
-    names |= {LIBRARY, NOTICE, 'share/GraphicsSDK/LICENSE', VERSION_FILE, CONFIG + 'GraphicsSDKConfig.cmake',
-              CONFIG + 'GraphicsSDKTargets.cmake', CONFIG + 'GraphicsSDKTargets-release.cmake'}
+    names = layout.common_files | {layout.library, layout.third_party_notice}
     payload = {row['path']: row for row in receipt['payload']}
     require(set(payload) == names and len(receipt['payload']) == len(names), 'Audited payload allowlist differs')
-    require({key: payload[LIBRARY][key] for key in ('bytes', 'sha256')} == receipt['SDK_library']
-            and payload[NOTICE]['sha256'] == receipt['notice']['sha256'], 'Audited archive or notice identity differs')
+    require({key: payload[layout.library][key] for key in ('bytes', 'sha256')} == receipt['SDK_library']
+            and payload[layout.third_party_notice]['sha256'] == receipt['notice']['sha256'], 'Audited archive or notice identity differs')
     with zipfile.ZipFile(package) as archive:
-        version_text = dict(package_entries(archive, payload))[VERSION_FILE].decode()
-    versions = re.findall(r'^set\(PACKAGE_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"\)$', version_text, re.M)
-    require(len(versions) == 1, 'Audited CMake package version missing')
-    version = versions[0]
+        entries = dict(package_entries(archive, payload))
+    versions = {cmake_version(entries[name].decode()) for name in layout.version_files}
+    require(len(versions) == 1, 'Audited CMake package versions differ')
+    version = versions.pop()
     profile = XCB_PROFILE if xcb else PROFILE
-    stem = f'GraphicsSDK-{version}-{profile}-{commit[:12]}-{receipt["package"]["sha256"][:12]}'
+    stem = candidate_stem(layout, version, profile, commit, receipt['package']['sha256'])
     identity = dict(profile=profile, version=version, source_commit=commit, sdk_source_fingerprint=fingerprint,
                     audit_receipt_sha256=expected_sha, audit_package_sha256=receipt['package']['sha256'],
                     compiler=compiler, build_flags=flags, release_cxx_flags=configured['CMAKE_CXX_FLAGS_RELEASE'],
@@ -153,7 +163,7 @@ def inspect_and_smoke(package, payload, identity, members, expect_debug=None):
                 target = prefix / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
-        library = prefix / LIBRARY
+        library = prefix / layout_of(payload).library
         archive_members = run(['ar', 't', library.name], library.parent, env).splitlines()
         require(len(archive_members) == len(members) and set(archive_members) == set(members), 'Archive members differ')
         for member in archive_members:

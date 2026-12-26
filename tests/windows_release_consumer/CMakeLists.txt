@@ -3,8 +3,15 @@ project(GraphicsSDKReleaseConsumer LANGUAGES CXX)
 
 find_package(GraphicsSDK ${PACKAGE_VERSION} EXACT CONFIG REQUIRED
   PATHS "${PACKAGE_ROOT}" NO_DEFAULT_PATH)
-get_target_property(archive GraphicsSDK::Core IMPORTED_LOCATION_RELEASE)
-if(NOT archive STREQUAL "${PACKAGE_ROOT}/lib/GraphicsSDKCore.lib" OR NOT EXISTS "${archive}")
+# Current packages keep GraphicsSDK::Core as a wrapper around Graphoryta::Core.
+set(core GraphicsSDK::Core)
+set(library GraphicsSDKCore.lib)
+if(TARGET Graphoryta::Core)
+  set(core Graphoryta::Core)
+  set(library GraphorytaCore.lib)
+endif()
+get_target_property(archive ${core} IMPORTED_LOCATION_RELEASE)
+if(NOT archive STREQUAL "${PACKAGE_ROOT}/lib/${library}" OR NOT EXISTS "${archive}")
   message(FATAL_ERROR "Expected the relocated Release SDK archive")
 endif()
 if(NOT MSVC OR NOT MSVC_CXX_ARCHITECTURE_ID STREQUAL "x64")

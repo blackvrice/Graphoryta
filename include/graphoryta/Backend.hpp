@@ -4,10 +4,10 @@
 #include <vector>
 
 #define GRAPHORYTA_VERSION_MAJOR 0
-#define GRAPHORYTA_VERSION_MINOR 3
-#define GRAPHORYTA_VERSION_PATCH 1
-#define GRAPHORYTA_ABI_VERSION 3
-#define GRAPHORYTA_API_FREEZE_STAGE "0.3.1-parallel-graphics"
+#define GRAPHORYTA_VERSION_MINOR 4
+#define GRAPHORYTA_VERSION_PATCH 0
+#define GRAPHORYTA_ABI_VERSION 4
+#define GRAPHORYTA_API_FREEZE_STAGE "0.4.0-render-stats"
 
 // Legacy GraphicsSDK version macros.
 #define GFX_VERSION_MAJOR GRAPHORYTA_VERSION_MAJOR
@@ -21,5 +21,5 @@ namespace graphoryta {
 // Fresh candidate metadata; device creation separately checks required feature support.
 // D3D12: hardware in high-performance preference order, then WARP when available.
 [[nodiscard]] Result<std::vector<AdapterInfo>> enumerateAdapters(Backend backend = Backend::D3D12);
-inline constexpr std::string_view version = "0.3.1";
+inline constexpr std::string_view version = "0.4.0";
 }
